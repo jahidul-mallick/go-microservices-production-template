@@ -1,0 +1,65 @@
+# golangci-lint v2 configuration
+# Run: golangci-lint run ./...
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  allow-parallel-runners: true
+
+linters:
+  default: standard
+  enable:
+    - bodyclose       # checks whether HTTP response body is closed
+    - contextcheck    # check whether the function uses a non-inherited context
+    - copyloopvar     # detects places where loop variables are copied (Go 1.22+)
+    - errorlint       # find code that will cause problems with the error wrapping scheme
+    - gocritic        # opinionated, diagnostic, performance & style checks
+    - gosec           # inspects source code for security problems
+    - misspell        # finds commonly misspelled English words
+    - nilerr          # finds code that returns nil even if it checks that the error is not nil
+    - noctx           # finds sending http request without context.Context
+    - prealloc        # finds slice declarations that could potentially be preallocated
+    - revive          # fast, configurable, extensible, flexible linter
+    - sqlclosecheck   # checks that sql.Rows and sql.Stmt are closed
+    - unconvert       # removes unnecessary type conversions
+    - unparam         # reports unused function parameters
+    - wastedassign    # finds wasted assignment statements
+  settings:
+    gosec:
+      excludes:
+        - G115 # integer overflow conversion (noisy with otel/prometheus counters)
+    revive:
+      rules:
+        - name: exported
+          disabled: false
+        - name: package-comments
+          disabled: false
+        - name: var-naming
+        - name: error-return
+        - name: error-strings
+        - name: context-as-argument
+  exclusions:
+    generated: lax
+    rules:
+      # Relax some checks in tests.
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+          - prealloc
+      # Generated protobuf code.
+      - path: \.pb\.go
+        linters:
+          - revive
+          - gocritic
+          - unparam
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/jahidul-mallick/go-microservices-production-template

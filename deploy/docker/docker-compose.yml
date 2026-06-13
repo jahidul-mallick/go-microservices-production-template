@@ -1,0 +1,188 @@
+# ============================================================================
+# Full local platform stack: datastores + all services + observability.
+#   make up      # build & start everything
+#   make logs    # tail
+#   make down    # stop (keep data)   /   make nuke (delete volumes)
+#
+# Entry points:
+#   API Gateway   http://localhost:8000
+#   User REST     http://localhost:8080
+#   Grafana       http://localhost:3000  (admin/admin)
+#   Prometheus    http://localhost:9090
+#   Jaeger UI     http://localhost:16686
+# ============================================================================
+name: platform
+
+x-service-env: &service-env
+  ENVIRONMENT: development
+  LOG_LEVEL: info
+  LOG_FORMAT: json
+  OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_SERVICE_NAMESPACE: platform
+  KAFKA_BROKERS: kafka:9092
+  KAFKA_TOPIC_USER_EVENTS: user.events.v1
+
+x-build: &go-build
+  context: ../..
+  dockerfile: deploy/docker/Dockerfile
+
+services:
+  # ---- Datastores ----------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: users
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d users"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.0
+    ports: ["9092:9092", "29092:29092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # ---- Observability -------------------------------------------------------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.116.0
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["../../observability/otel-collector/config.yaml:/etc/otel/config.yaml:ro"]
+    ports: ["4317:4317", "4318:4318"]
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-lifecycle
+    volumes:
+      - ../../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
+    ports: ["9090:9090"]
+
+  loki:
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes: ["../../observability/loki/config.yaml:/etc/loki/config.yaml:ro"]
+    ports: ["3100:3100"]
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    command: ["-config.file=/etc/promtail/config.yaml"]
+    volumes:
+      - ../../observability/promtail/config.yaml:/etc/promtail/config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ../../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus, loki, jaeger]
+
+  # ---- Application services ------------------------------------------------
+  user:
+    build:
+      <<: *go-build
+      args: { SERVICE: user }
+    environment:
+      <<: *service-env
+      SERVICE_NAME: user-service
+      HTTP_PORT: "8080"
+      GRPC_PORT: "9090"
+      ADMIN_PORT: "9091"
+      POSTGRES_DSN: postgres://app:app@postgres:5432/users?sslmode=disable
+      REDIS_ADDR: redis:6379
+      AUTH_ENABLED: "true"
+      AUTO_MIGRATE: "true"
+    ports: ["8080:8080", "9090:9090"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+
+  gateway:
+    build:
+      <<: *go-build
+      args: { SERVICE: gateway }
+    environment:
+      <<: *service-env
+      SERVICE_NAME: api-gateway
+      HTTP_PORT: "8000"
+      ADMIN_PORT: "9091"
+      USER_SERVICE_URL: http://user:8080
+      AUTH_ENABLED: "true"
+    ports: ["8000:8000"]
+    depends_on: [user]
+
+  notification:
+    build:
+      <<: *go-build
+      args: { SERVICE: notification }
+    environment:
+      <<: *service-env
+      SERVICE_NAME: notification-service
+      ADMIN_PORT: "9091"
+      KAFKA_CONSUMER_GROUP: notification-service
+    depends_on:
+      kafka: { condition: service_healthy }
+
+  audit:
+    build:
+      <<: *go-build
+      args: { SERVICE: audit }
+    environment:
+      <<: *service-env
+      SERVICE_NAME: audit-service
+      ADMIN_PORT: "9091"
+      KAFKA_CONSUMER_GROUP: audit-service
+    depends_on:
+      kafka: { condition: service_healthy }
+
+volumes:
+  pgdata: {}

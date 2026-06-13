@@ -1,0 +1,136 @@
+# =============================================================================
+# settings.yml — Repository settings managed by the Probot "settings" app
+#
+# IMPORTANT: This file is applied automatically only if the GitHub "Settings"
+# app is installed on your organisation or account:
+#   https://github.com/apps/settings
+#
+# Manual equivalent (GitHub UI):
+#   Settings → General → tick the checkboxes below
+#   Settings → Branches → Add rule for "main"
+#   Settings → Labels → create/update labels listed below
+#
+# NOTE: This file does NOT manage CODEOWNERS — a root CODEOWNERS file already
+# exists and is committed to the repository.
+# =============================================================================
+
+repository:
+  name: go-microservices-production-template
+  description: "Production-grade Go microservices monorepo template with full CI/CD."
+  homepage: https://github.com/jahidul-mallick/go-microservices-production-template
+  topics:
+    - go
+    - microservices
+    - grpc
+    - kubernetes
+    - template
+    - opentelemetry
+  private: false
+  has_issues: true
+  has_projects: false
+  has_wiki: false
+  has_downloads: true
+  default_branch: main
+  allow_squash_merge: true
+  allow_merge_commit: false   # enforce linear history via squash or rebase
+  allow_rebase_merge: true
+  delete_branch_on_merge: true
+  allow_auto_merge: false
+  squash_merge_commit_title: PR_TITLE
+  squash_merge_commit_message: PR_BODY
+
+# ── Branch protection (main) ─────────────────────────────────────────────────
+branches:
+  - name: main
+    protection:
+      required_status_checks:
+        strict: true   # branch must be up-to-date before merging
+        contexts:
+          # These must match the job names in ci.yml exactly.
+          - "Lint"
+          - "Proto (buf)"
+          - "Unit Tests"
+          - "Integration Tests"
+          - "Docker Build (user)"
+          - "Docker Build (gateway)"
+          - "Docker Build (notification)"
+          - "Docker Build (audit)"
+          - "Vulnerability Scan (govulncheck)"
+      required_pull_request_reviews:
+        required_approving_review_count: 1
+        dismiss_stale_reviews: true          # re-review required after new pushes
+        require_code_owner_reviews: true     # CODEOWNERS must approve
+        require_last_push_approval: true     # last pusher cannot self-approve
+      enforce_admins: false   # set true to also enforce for repo admins
+      restrictions: null      # no push restrictions beyond the rules above
+      required_linear_history: true      # no merge commits; enforces squash/rebase
+      allow_force_pushes: false
+      allow_deletions: false
+      required_conversation_resolution: true   # all review threads must be resolved
+
+# ── Labels ───────────────────────────────────────────────────────────────────
+labels:
+  # Type labels
+  - name: bug
+    color: "d73a4a"
+    description: Something is broken
+  - name: enhancement
+    color: "a2eeef"
+    description: New feature or improvement
+  - name: type/dependency
+    color: "0075ca"
+    description: Dependency update (go.mod / Actions / Docker)
+  - name: type/docs
+    color: "d4c5f9"
+    description: Documentation only change
+  - name: type/test
+    color: "e4e669"
+    description: Test code change
+  - name: type/proto
+    color: "f9d0c4"
+    description: Protobuf / API definition change
+  - name: type/docker
+    color: "bfd4f2"
+    description: Docker / container change
+  - name: breaking-change
+    color: "b60205"
+    description: Introduces a backward-incompatible change
+  # Status labels
+  - name: needs-triage
+    color: "ededed"
+    description: Newly filed; not yet reviewed
+  - name: wontfix
+    color: "ffffff"
+    description: This will not be worked on
+  - name: duplicate
+    color: "cfd3d7"
+    description: This issue already exists
+  # Service labels
+  - name: service/user
+    color: "1d76db"
+    description: User service
+  - name: service/gateway
+    color: "0e8a16"
+    description: Gateway service
+  - name: service/notification
+    color: "e99695"
+    description: Notification service
+  - name: service/audit
+    color: "5319e7"
+    description: Audit service
+  # Area labels
+  - name: area/api
+    color: "fef2c0"
+    description: Proto / REST API layer
+  - name: area/ci
+    color: "c5def5"
+    description: CI/CD pipeline
+  - name: area/deploy
+    color: "84b6eb"
+    description: Deployment / Kubernetes / Helm
+  - name: area/pkg
+    color: "e6f0fe"
+    description: Shared packages (pkg/)
+  - name: area/go
+    color: "00add8"
+    description: Go module / dependency

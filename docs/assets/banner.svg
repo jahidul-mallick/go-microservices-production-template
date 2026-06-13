@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="280" viewBox="0 0 1280 280" role="img" aria-label="go-microservices-production-template banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.55" stop-color="#0d1526"/>
+      <stop offset="1" stop-color="#0a0f1a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#00ADD8"/>
+      <stop offset="0.5" stop-color="#58a6ff"/>
+      <stop offset="1" stop-color="#a371f7"/>
+    </linearGradient>
+    <style>
+      .t { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .m { font-family: ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="280" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1280" height="4" fill="url(#accent)"/>
+
+  <!-- subtle hex lattice motif on the right (nod to hexagonal architecture) -->
+  <g stroke="#1c2740" stroke-width="2" fill="none" opacity="0.55">
+    <polygon points="1040,70 1075,90 1075,130 1040,150 1005,130 1005,90"/>
+    <polygon points="1110,70 1145,90 1145,130 1110,150 1075,130 1075,90"/>
+    <polygon points="1180,70 1215,90 1215,130 1180,150 1145,130 1145,90"/>
+    <polygon points="1075,150 1110,170 1110,210 1075,230 1040,210 1040,170"/>
+    <polygon points="1145,150 1180,170 1180,210 1145,230 1110,210 1110,170"/>
+  </g>
+  <polygon points="1110,70 1145,90 1145,130 1110,150 1075,130 1075,90" fill="#00ADD8" opacity="0.14"/>
+  <polygon points="1075,150 1110,170 1110,210 1075,230 1040,210 1040,170" fill="#a371f7" opacity="0.12"/>
+
+  <text class="m" x="64" y="86" font-size="15" letter-spacing="3" fill="#58a6ff">PRODUCTION-GRADE · CLOUD-NATIVE · GO</text>
+  <text class="t" x="62" y="148" font-size="44" font-weight="800" fill="#e6edf3">go-microservices-production-template</text>
+  <text class="t" x="64" y="190" font-size="20" fill="#9aa7b5">Hexagonal architecture · transactional outbox · OpenTelemetry · JWT/RBAC · EKS</text>
+
+  <!-- tech chips -->
+  <g class="m" font-size="14">
+    <g transform="translate(64,216)">
+      <rect width="62"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="31" y="20" text-anchor="middle" fill="#00ADD8">Go 1.25</text>
+    </g>
+    <g transform="translate(134,216)">
+      <rect width="58"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="29" y="20" text-anchor="middle" fill="#79c0ff">gRPC</text>
+    </g>
+    <g transform="translate(200,216)">
+      <rect width="64"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="32" y="20" text-anchor="middle" fill="#d29922">Kafka</text>
+    </g>
+    <g transform="translate(272,216)">
+      <rect width="84"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="42" y="20" text-anchor="middle" fill="#56a3df">Postgres</text>
+    </g>
+    <g transform="translate(364,216)">
+      <rect width="58"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="29" y="20" text-anchor="middle" fill="#ff7b72">Redis</text>
+    </g>
+    <g transform="translate(430,216)">
+      <rect width="96"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="48" y="20" text-anchor="middle" fill="#9aa7ff">OpenTelemetry</text>
+    </g>
+    <g transform="translate(534,216)">
+      <rect width="92"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="46" y="20" text-anchor="middle" fill="#79c0ff">Kubernetes</text>
+    </g>
+    <g transform="translate(634,216)">
+      <rect width="52"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="26" y="20" text-anchor="middle" fill="#7ee2dd">Istio</text>
+    </g>
+    <g transform="translate(694,216)">
+      <rect width="84"  height="30" rx="6" fill="#101a2c" stroke="#243149"/><text x="42" y="20" text-anchor="middle" fill="#c39bff">Terraform</text>
+    </g>
+  </g>
+
+  <rect x="62" y="120" width="0" height="0" fill="none"/>
+  <rect x="58" y="108" width="6" height="92" rx="3" fill="url(#accent)"/>
+</svg>

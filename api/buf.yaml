@@ -1,0 +1,14 @@
+# buf v2 workspace. The proto module lives under ./proto.
+# Lint + breaking-change rules enforce API hygiene in CI (`make proto-lint`).
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  enum_zero_value_suffix: _UNSPECIFIED
+  rpc_allow_same_request_response: false
+  service_suffix: Service
+breaking:
+  use:
+    - FILE

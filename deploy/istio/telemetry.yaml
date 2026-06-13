@@ -1,0 +1,74 @@
+# telemetry.yaml — Istio Telemetry resource (access logs + tracing).
+#
+# Istio 1.12+ Telemetry API replaces deprecated MeshConfig/EnvoyFilter
+# approaches.  It allows fine-grained control of:
+#   - Access log format and output (stdout JSON for EFK/Loki consumption).
+#   - Distributed tracing provider and sampling rate.
+#   - Metrics customization (tag additions, histograms).
+#
+# Access logs: written to Envoy's stdout, picked up by the node log aggregator
+# (Promtail / Fluent Bit) and shipped to Loki.  JSON format allows structured
+# querying in Grafana.
+#
+# Tracing: we export to OTLP (OpenTelemetry collector → Jaeger/Tempo).
+# The application SDK also exports spans; Istio adds the mesh-level span
+# (inbound + outbound) which gives automatic service graph in Kiali.
+# Sampling: 5% in production (controlled per-namespace here; the app SDK
+# uses OTEL_TRACES_SAMPLER_RATIO env var which is set per-service).
+---
+apiVersion: telemetry.istio.io/v1alpha1
+kind: Telemetry
+metadata:
+  name: platform-telemetry
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # No selector = applies to all workloads in the namespace.
+
+  # ── Access Logs ─────────────────────────────────────────────────────────────
+  accessLogging:
+    - providers:
+        # "envoy" is the built-in Envoy access log provider (stdout).
+        # In production, configure an OTel provider to send logs to a central
+        # collector.  The stdout approach works with Promtail/Fluent Bit on
+        # the node.
+        - name: envoy
+      # Filter: only log requests that are NOT health probes (reduces noise).
+      # This uses CEL expressions (Common Expression Language).
+      # Uncomment to suppress probe logs:
+      # filter:
+      #   expression: "request.url_path != '/livez' && request.url_path != '/readyz' && request.url_path != '/startupz'"
+
+  # ── Distributed Tracing ─────────────────────────────────────────────────────
+  tracing:
+    - providers:
+        # "opentelemetry" provider name — must be configured in MeshConfig
+        # extensionProviders.  Example MeshConfig addition:
+        #   extensionProviders:
+        #   - name: opentelemetry
+        #     opentelemetry:
+        #       service: otel-collector.observability.svc.cluster.local
+        #       port: 4317
+        - name: opentelemetry
+      # 5% sampling for production — balances observability with OTLP costs.
+      # Override per-workload with a Telemetry resource + workloadSelector.
+      randomSamplingPercentage: 5.0
+      # Propagate W3C Trace Context (compatible with OTEL SDK in the app).
+      # Istio auto-propagates B3, W3C, and other formats based on MeshConfig.
+
+  # ── Metrics customization ────────────────────────────────────────────────────
+  # Add a custom tag to Istio metrics (e.g. request_protocol for dashboards).
+  # Requires Prometheus to be configured as a metrics provider.
+  metrics:
+    - providers:
+        - name: prometheus
+      overrides:
+        # Add the destination service version as a label on all Istio metrics.
+        # This powers the "canary vs stable" comparison dashboards in Grafana.
+        - match:
+            metric: ALL_METRICS
+          tagOverrides:
+            destination_version:
+              value: "upstream_peer.labels['version']"

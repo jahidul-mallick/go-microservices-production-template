@@ -1,0 +1,110 @@
+# =============================================================================
+# values-audit.yaml — per-service overrides for audit-service.
+#
+# audit-service is a Kafka consumer that writes audit events to a persistent
+# store (future: Postgres or an audit log backend).  Like notification-service
+# it has NO public HTTP/gRPC server — admin port only.
+#
+# audit-service is security-critical: it must NEVER be bypassed, must retain
+# logs even under high load, and should have stricter PDB settings.
+# =============================================================================
+
+image:
+  repository: ghcr.io/jahidul-mallick/audit
+  tag: "0.1.0"
+
+service:
+  name: audit
+
+# Consumer: no HTTP server, no gRPC server — admin only.
+ports:
+  httpEnabled: false
+  grpcEnabled: false
+  admin: 9091
+
+replicaCount: 2
+
+env:
+  SERVICE_NAME: "audit-service"
+  ENVIRONMENT: "production"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  KAFKA_CONSUMER_GROUP: "audit-service"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+
+secretEnv:
+  # audit-service will write to Postgres in a future iteration.
+  POSTGRES_DSN: "CHANGE_ME"
+  JWT_SIGNING_KEY: "CHANGE_ME"
+
+# audit-service may write to Postgres (future) — slightly more memory.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+probes:
+  startup:
+    httpGet:
+      path: /startupz
+      port: 9091
+    failureThreshold: 12
+    periodSeconds: 5
+    initialDelaySeconds: 3
+    timeoutSeconds: 3
+  liveness:
+    httpGet:
+      path: /livez
+      port: 9091
+    initialDelaySeconds: 0
+    periodSeconds: 15
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    httpGet:
+      path: /readyz
+      port: 9091
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    failureThreshold: 3
+    successThreshold: 1
+    timeoutSeconds: 3
+
+ingress:
+  enabled: false
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6        # audit is write-path; scale conservatively
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# audit-service: stricter PDB — we can never lose the audit trail.
+pdb:
+  enabled: true
+  minAvailable: 1
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack
+
+extraVolumes:
+  - name: tmp
+    emptyDir: {}
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp

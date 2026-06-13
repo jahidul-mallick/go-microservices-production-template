@@ -1,0 +1,182 @@
+# =============================================================================
+# security.yml — Scheduled security scans + PR dependency review
+#
+# Runs:
+#   - On every pull_request (for dependency review)
+#   - Weekly on Monday at 08:00 UTC (full scan suite)
+#   - Can also be triggered manually via workflow_dispatch
+#
+# Jobs:
+#   - codeql       : GitHub CodeQL SAST analysis for Go
+#   - trivy-fs     : Trivy filesystem/repo scan (SARIF → code scanning)
+#   - govulncheck  : Known Go vulnerabilities in dependencies
+#   - gitleaks     : Secret / credential leak detection
+#   - dep-review   : Dependency Review action (PR only)
+# =============================================================================
+
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 08:00 UTC — keeps security posture fresh.
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.25"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # codeql — GitHub CodeQL static analysis for Go
+  #
+  # Results appear in the "Security" tab → "Code scanning alerts".
+  # ---------------------------------------------------------------------------
+  codeql:
+    name: CodeQL Analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # upload SARIF
+      actions: read            # required by CodeQL action
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Initialise the CodeQL database.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: go
+          # Use the security-extended query suite for broader coverage.
+          queries: security-extended
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      # Build the project so CodeQL can trace the compilation graph.
+      # Using autobuild here; override with explicit build commands if needed.
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:go"
+
+  # ---------------------------------------------------------------------------
+  # trivy-fs — Trivy filesystem scan (secrets, misconfigs, SCA)
+  # ---------------------------------------------------------------------------
+  trivy-fs:
+    name: Trivy Filesystem Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          # Include vulnerabilities, secrets, and misconfigurations.
+          scanners: vuln,secret,misconfig
+          format: sarif
+          output: trivy-fs.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "0"   # don't fail here; alert via SARIF / code scanning
+          ignore-unfixed: true
+          trivyignores: .github/trivy-ignore.txt
+
+      - name: Upload Trivy SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-filesystem
+
+  # ---------------------------------------------------------------------------
+  # govulncheck — Go vulnerability database check
+  # ---------------------------------------------------------------------------
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Run govulncheck
+        run: govulncheck ./...
+
+  # ---------------------------------------------------------------------------
+  # gitleaks — detect secrets / credentials accidentally committed
+  # ---------------------------------------------------------------------------
+  gitleaks:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # scan full history
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}  # needed for org-level scans
+
+  # ---------------------------------------------------------------------------
+  # dep-review — pull-request dependency review (checks for new vulns / licenses)
+  # Only runs on pull_request events; skipped on schedule/dispatch.
+  # ---------------------------------------------------------------------------
+  dep-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write   # post review comment
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          # Fail if newly introduced dependencies have HIGH/CRITICAL vulns.
+          fail-on-severity: high
+          # Optionally allow specific licenses:
+          # allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC
+          # Deny GPL in production code (adjust as needed):
+          deny-licenses: GPL-2.0, GPL-3.0, AGPL-3.0
+          comment-summary-in-pr: always

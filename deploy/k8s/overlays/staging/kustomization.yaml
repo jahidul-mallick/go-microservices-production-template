@@ -1,0 +1,125 @@
+# kustomization.yaml — Staging overlay.
+#
+# Changes from base:
+#   - Namespace: platform-staging.
+#   - Replicas: 2 (HA but not full prod scale).
+#   - Image tags: "staging" (from staging branch CI build).
+#   - Resources: moderate — matches prod shape but smaller.
+#   - ENV: staging environment, 25% trace sampling.
+#   - HPA: enabled with tighter max.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: platform-staging
+
+resources:
+  - ../../base
+
+images:
+  - name: ghcr.io/jahidul-mallick/user
+    newTag: "staging"
+  - name: ghcr.io/jahidul-mallick/gateway
+    newTag: "staging"
+  - name: ghcr.io/jahidul-mallick/notification
+    newTag: "staging"
+  - name: ghcr.io/jahidul-mallick/audit
+    newTag: "staging"
+
+patches:
+  # ── Replicas ───────────────────────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+    target:
+      kind: Deployment
+
+  # ── ConfigMap: staging env ─────────────────────────────────────────────────
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: user-service-env
+      data:
+        ENVIRONMENT: "staging"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.25"
+        AUTO_MIGRATE: "false"
+        AUTH_ENABLED: "true"
+    target:
+      kind: ConfigMap
+      name: user-service-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: api-gateway-env
+      data:
+        ENVIRONMENT: "staging"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.25"
+        AUTH_ENABLED: "true"
+    target:
+      kind: ConfigMap
+      name: api-gateway-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: notification-service-env
+      data:
+        ENVIRONMENT: "staging"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.25"
+    target:
+      kind: ConfigMap
+      name: notification-service-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: audit-service-env
+      data:
+        ENVIRONMENT: "staging"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.25"
+    target:
+      kind: ConfigMap
+      name: audit-service-env
+
+  # ── Resources: staging scale ───────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+    target:
+      kind: Deployment
+
+  # ── HPA: staging bounds ────────────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 5
+    target:
+      kind: HorizontalPodAutoscaler
+
+  # ── Namespace ──────────────────────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /metadata/name
+        value: platform-staging
+    target:
+      kind: Namespace
+      name: platform

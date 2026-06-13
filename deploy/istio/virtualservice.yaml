@@ -1,0 +1,157 @@
+# virtualservice.yaml — Istio VirtualService for traffic routing.
+#
+# This file configures:
+#   1. Top-level routing from the platform-gateway to api-gateway service.
+#   2. Internal routing rules for user-service with:
+#        a. Header-based canary: x-canary: true → v2 subset
+#        b. Weight-based canary: 90% → v1, 10% → v2
+#        c. Timeouts and retries (circuit-breaking friendly)
+#
+# Routing priority: header match is evaluated BEFORE weight-based routing
+# because it appears first in the `http:` list.  Istio evaluates routes
+# sequentially and uses the first match.
+---
+# ── External VirtualService: internet → api-gateway ──────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: platform-ingress
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # Bind to both the Istio Gateway and the mesh (so internal callers also get
+  # the routing rules if they use the FQDN).
+  hosts:
+    - "api.platform.example"
+  gateways:
+    - platform/platform-gateway   # <namespace>/<gateway-name>
+    - mesh                        # applies to in-cluster calls to this host
+  http:
+    # ── Route all traffic to api-gateway ────────────────────────────────────
+    - name: gateway-route
+      match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api-gateway.platform.svc.cluster.local
+            port:
+              number: 8000
+            subset: v1
+          weight: 100
+      # Timeout: abort requests that take > 30 s (prevents Envoy queue buildup).
+      timeout: 30s
+      retries:
+        # Retry on transient failures.  5xx means the upstream returned an error
+        # (e.g. a downstream dep is down).  connect-failure covers TCP-level issues.
+        # retriable-4xx covers 409 Conflict (safe to retry for idempotent ops).
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,connect-failure,retriable-4xx"
+---
+# ── Internal VirtualService: user-service with canary routing ────────────────
+# This VirtualService is mesh-internal (no gateways: [] = mesh only).
+# api-gateway calls user-service; Istio applies these routing rules.
+#
+# CANARY STRATEGY:
+#   1. Header-based (developer/QA preview): requests with `x-canary: true`
+#      always go to v2.  This lets you test v2 in production with zero
+#      user impact by sending targeted traffic.
+#   2. Weight-based (gradual rollout): 90% → v1, 10% → v2.  Adjust weights
+#      to promote v2: 80/20, 50/50, 0/100, then delete the v1 Deployment.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: user-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  hosts:
+    # Short name works within the same namespace; FQDN works everywhere.
+    - user-service
+    - user-service.platform.svc.cluster.local
+  # No `gateways:` field → mesh-only (internal traffic only).
+  http:
+    # ── Route 1: header-based canary (highest priority) ─────────────────────
+    # Matching on `x-canary: true` lets developers and QA engineers test v2
+    # by adding a header, without changing code or exposing v2 to users.
+    - name: canary-header-route
+      match:
+        - headers:
+            x-canary:
+              exact: "true"
+      route:
+        - destination:
+            host: user-service.platform.svc.cluster.local
+            subset: v2
+            port:
+              number: 8080
+          weight: 100
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,connect-failure"
+
+    # ── Route 2: weight-based canary split (90% v1, 10% v2) ─────────────────
+    # Shift traffic gradually to v2.  Monitor error rates and latency per
+    # subset in Kiali/Grafana before increasing the v2 weight.
+    # To complete promotion: change v2 weight to 100, delete v1 Deployment.
+    - name: weighted-canary-route
+      route:
+        - destination:
+            host: user-service.platform.svc.cluster.local
+            subset: v1
+            port:
+              number: 8080
+          weight: 90
+        - destination:
+            host: user-service.platform.svc.cluster.local
+            subset: v2
+            port:
+              number: 8080
+          weight: 10
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,connect-failure,retriable-4xx"
+
+  # ── gRPC routing for user-service ─────────────────────────────────────────
+  # Same canary logic applies to gRPC traffic.  The `grpc` route list handles
+  # H2 traffic on port 9090.
+  # NOTE: Istio infers gRPC from port name "grpc-*"; explicitly listing it here
+  # makes the intent unambiguous.
+---
+# ── Internal VirtualService: api-gateway (intra-cluster) ─────────────────────
+# When other future services call api-gateway internally, apply timeouts/retries.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: api-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  hosts:
+    - api-gateway
+    - api-gateway.platform.svc.cluster.local
+  http:
+    - name: default
+      route:
+        - destination:
+            host: api-gateway.platform.svc.cluster.local
+            subset: v1
+            port:
+              number: 8000
+          weight: 100
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,connect-failure"

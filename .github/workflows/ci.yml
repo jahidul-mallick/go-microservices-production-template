@@ -1,0 +1,339 @@
+# =============================================================================
+# ci.yml — Continuous Integration
+#
+# Triggers: every PR (any base branch) and every push to main.
+# All jobs share concurrency: a new run for the same ref cancels the old one
+# so stale PR runs never block the queue.
+#
+# Pinned action versions (SHA optional for official actions; major-version pins
+# used here for readability — revisit with Dependabot to get SHA-pinning).
+# =============================================================================
+
+name: CI
+
+on:
+  pull_request:
+    branches: ["**"]
+  push:
+    branches: [main]
+
+# Cancel in-progress runs for the same workflow + ref combo.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Repo-wide least-privilege baseline; jobs override as needed.
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.25"
+  GOLANGCI_LINT_VERSION: "v2"   # major-version pin; Dependabot tracks patch bumps
+  BUF_VERSION:  "1.50.0"        # buf CLI — pin so proto job is reproducible
+  REGISTRY: ghcr.io/jahidul-mallick
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # lint — static analysis: golangci-lint v2, go vet, gofumpt, goimports
+  # ---------------------------------------------------------------------------
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needed for golangci-lint --new-from-rev
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      # golangci-lint v2 reads .golangci.yml at the repo root.
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          args: --timeout=5m
+
+      # go vet is fast and catches real bugs the linter may not cover.
+      - name: go vet
+        run: go vet ./...
+
+      # Format check: gofumpt (superset of gofmt) + goimports.
+      # We run the tools and diff; any modified file is a format failure.
+      - name: Install gofumpt & goimports
+        run: |
+          go install mvdan.cc/gofumpt@latest
+          go install golang.org/x/tools/cmd/goimports@latest
+
+      - name: Check gofumpt formatting
+        run: |
+          UNFORMATTED=$(gofumpt -l .)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::The following files are not formatted with gofumpt:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: Check goimports ordering
+        run: |
+          # -local groups internal imports under the module path.
+          UNFORMATTED=$(goimports -l -local github.com/jahidul-mallick/go-microservices-production-template .)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::The following files have incorrect import ordering (goimports):"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # proto — buf lint + breaking-change detection + generated-code freshness
+  # ---------------------------------------------------------------------------
+  proto:
+    name: Proto (buf)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # need full history for buf breaking against origin/main
+
+      # Install buf using the official installer action.
+      - name: Set up buf ${{ env.BUF_VERSION }}
+        uses: bufbuild/buf-setup-action@v1
+        with:
+          version: ${{ env.BUF_VERSION }}
+          github_token: ${{ github.token }}
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      # Install buf plugins (protoc-gen-go, protoc-gen-go-grpc, etc.) used in
+      # buf.gen.yaml so that "buf generate" can run inside the workflow.
+      - name: Install buf Go plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+          go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@latest
+          go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@latest
+
+      - name: buf lint
+        working-directory: api
+        run: buf lint
+
+      # Breaking-change detection: compare current branch against origin/main.
+      # Fails if any backward-incompatible proto change is introduced on a PR.
+      - name: buf breaking (vs origin/main)
+        working-directory: api
+        # Only run on PRs; on direct pushes to main this is informational.
+        if: github.event_name == 'pull_request'
+        run: buf breaking --against "https://github.com/jahidul-mallick/go-microservices-production-template.git#branch=main,subdir=api"
+
+      # Verify generated Go code is committed and up-to-date.
+      # Re-generate and diff; any change means the PR forgot to run `make proto`.
+      - name: buf generate (freshness check)
+        working-directory: api
+        run: |
+          buf generate
+          if ! git diff --quiet; then
+            echo "::error::Generated proto code is stale. Run 'cd api && buf generate' locally and commit."
+            git diff --stat
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # test — unit tests with race detector and coverage
+  # ---------------------------------------------------------------------------
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Run unit tests
+        run: |
+          go test \
+            -race \
+            -covermode=atomic \
+            -coverprofile=coverage.out \
+            -short \
+            ./...
+
+      # Convert raw profile to HTML for artifact browsing.
+      - name: Generate HTML coverage report
+        run: go tool cover -html=coverage.out -o coverage.html
+
+      # Emit a Markdown table to the job summary (visible in the GitHub UI).
+      - name: Coverage summary
+        run: |
+          echo "## Coverage Report" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Full per-function breakdown:" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage.out
+            coverage.html
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # integration — integration tests with Postgres 16 + Redis 7 service containers
+  #
+  # Kafka note: Kafka integration tests use testcontainers-go (the test spins up
+  # its own Kafka container programmatically) so no service container is needed
+  # here. Ensure Docker is available on the runner (ubuntu-latest has it).
+  # ---------------------------------------------------------------------------
+  integration:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Service containers start before the job steps run.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        # Wait for Postgres to be ready before the job steps execute.
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Integration tests read this env var; tests skip gracefully if unset.
+      POSTGRES_TEST_DSN: "postgres://testuser:testpass@localhost:5432/testdb?sslmode=disable"
+      REDIS_TEST_ADDR: "localhost:6379"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Run integration tests
+        run: |
+          go test \
+            -race \
+            -tags=integration \
+            -count=1 \
+            -timeout=10m \
+            ./...
+
+  # ---------------------------------------------------------------------------
+  # build — Docker build matrix over all 4 services
+  #
+  # On PRs: build only (no push) to confirm images compile.
+  # On push to main: also no push (release.yml owns image publishing on tags).
+  # Cache layers in GitHub's cache backend for fast rebuilds.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Docker Build (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read   # read-only; no push here
+    strategy:
+      fail-fast: false  # let other services complete even if one fails
+      matrix:
+        service: [user, gateway, notification, audit]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Gather build metadata
+        id: meta
+        run: |
+          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # Build with cache; do NOT push (--push omitted / push: false).
+      - name: Build ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          push: false
+          tags: ${{ env.REGISTRY }}/${{ matrix.service }}:ci-${{ steps.meta.outputs.sha_short }}
+          build-args: |
+            SERVICE=${{ matrix.service }}
+            VERSION=ci-${{ steps.meta.outputs.sha_short }}
+            COMMIT=${{ steps.meta.outputs.sha_short }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+          # GitHub cache backend — layer cache keyed by branch + service.
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max
+
+  # ---------------------------------------------------------------------------
+  # vuln — govulncheck: detect known vulnerabilities in dependencies
+  # ---------------------------------------------------------------------------
+  vuln:
+    name: Vulnerability Scan (govulncheck)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Run govulncheck
+        run: govulncheck ./...

@@ -1,0 +1,47 @@
+# sidecar.yaml — Istio Sidecar resource (egress scope limiting).
+#
+# By default, every Envoy sidecar in the mesh receives xDS configuration for
+# ALL services in ALL namespaces.  In a large cluster this is expensive:
+#   - High memory usage in each Envoy process (~50–200 MB for large meshes).
+#   - Slow convergence time when services are added/changed.
+#   - Unnecessary attack surface (a compromised sidecar could see config for
+#     services it has no business knowing about).
+#
+# The Sidecar resource limits the set of xDS config each sidecar receives:
+#   - egress: only load config for services in the platform namespace and
+#     istio-system (required for health checks and control plane comms).
+#
+# This reduces Envoy memory usage and xDS push latency significantly in a
+# cluster with many namespaces (e.g. multiple tenant namespaces).
+#
+# IMPORTANT: This is a namespace-default Sidecar (no workloadSelector).
+# To override for a specific pod, create a Sidecar with a workloadSelector.
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Sidecar
+metadata:
+  name: platform-default
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # No workloadSelector = applies to ALL pods in the platform namespace.
+  egress:
+    # Allow traffic to services within the platform namespace.
+    - hosts:
+        - "./*"                          # all services in this namespace
+        - "istio-system/*"               # istiod control plane + prometheus
+        - "monitoring/*"                 # Prometheus Operator scrape (reverse scrape via push-gateway optional)
+
+  # Inbound: capture all inbound traffic (default behaviour — explicit for clarity).
+  ingress: []
+
+  # outboundTrafficPolicy: REGISTRY_ONLY means Envoy drops traffic to any
+  # host NOT listed in the egress hosts above.  This enforces that services
+  # can ONLY reach explicitly listed destinations.
+  #
+  # Set to ALLOW_ANY if you need unrestricted egress (e.g. for services that
+  # make arbitrary outbound HTTPS calls).  REGISTRY_ONLY is the secure default.
+  outboundTrafficPolicy:
+    mode: REGISTRY_ONLY

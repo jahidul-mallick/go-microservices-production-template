@@ -1,0 +1,30 @@
+# Chart.yaml — Helm chart metadata (apiVersion v2 = Helm 3+).
+# This single chart is the canonical way to deploy *any* of the four platform
+# services.  The differences between services are entirely expressed via values
+# files (values-<service>.yaml), so there is exactly one place to update
+# templates when platform-wide conventions change.
+apiVersion: v2
+name: platform-service
+description: >
+  Reusable Helm chart for deploying Go microservices in the
+  github.com/jahidul-mallick/go-microservices-production-template platform.
+  Supports: user-service, api-gateway, notification-service, audit-service.
+type: application
+version: 0.1.0
+# appVersion is overridden per release via --set image.tag or a values file.
+appVersion: "0.1.0"
+keywords:
+  - go
+  - microservices
+  - platform
+  - istio
+  - grpc
+home: https://github.com/jahidul-mallick/go-microservices-production-template
+sources:
+  - https://github.com/jahidul-mallick/go-microservices-production-template
+maintainers:
+  - name: Jahidul Mallick
+    email: jahidul.mallick@wanaware.com
+annotations:
+  # Lets ArgoCD / Flux know this chart targets the platform namespace by default.
+  artifacthub.io/license: MIT

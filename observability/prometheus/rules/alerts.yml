@@ -1,0 +1,300 @@
+# =============================================================================
+# Alerting rules — platform observability stack
+#
+# Severity ladder:
+#   critical  — page on-call immediately (PagerDuty/OpsGenie P1)
+#   warning   — ticket / slack  (no overnight page)
+#   info      — FYI, review next business day
+#
+# Runbooks live at:  docs/runbooks/<AlertName>.md
+#
+# All thresholds are intentionally conservative for a 99.9% SLO.
+# Tune burn-rate multipliers if your baseline error rate is > 0.
+# =============================================================================
+
+groups:
+
+  # ===========================================================================
+  # INFRASTRUCTURE — target availability
+  # ===========================================================================
+  - name: infrastructure
+    rules:
+
+      - alert: TargetDown
+        # Any scrape target that has been unreachable for 2 minutes.
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Scrape target {{ $labels.job }} is down"
+          description: >
+            Prometheus cannot reach {{ $labels.instance }} (job={{ $labels.job }}).
+            The service may have crashed or be failing its health check.
+          runbook_url: "https://example.com/docs/runbooks/TargetDown.md"
+
+  # ===========================================================================
+  # HTTP ERROR RATE
+  # ===========================================================================
+  - name: http_errors
+    rules:
+
+      # Warning: >0.5% errors for 5 minutes
+      - alert: HighErrorRateWarning
+        expr: job:http_error_ratio:rate5m > 0.005
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated HTTP error rate on {{ $labels.job }}"
+          description: >
+            {{ $labels.job }} 5xx error ratio is {{ $value | humanizePercentage }}
+            (threshold 0.5%) over the last 5 minutes.
+          runbook_url: "https://example.com/docs/runbooks/HighErrorRate.md"
+
+      # Page: >1% errors for 5 minutes
+      - alert: HighErrorRate
+        expr: job:http_error_ratio:rate5m > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High HTTP error rate on {{ $labels.job }}"
+          description: >
+            {{ $labels.job }} 5xx error ratio is {{ $value | humanizePercentage }}
+            (threshold 1%) over the last 5 minutes.  Error budget is draining fast.
+          runbook_url: "https://example.com/docs/runbooks/HighErrorRate.md"
+
+  # ===========================================================================
+  # HTTP LATENCY
+  # ===========================================================================
+  - name: http_latency
+    rules:
+
+      - alert: HighLatencyP99
+        # p99 > 500 ms for 10 consecutive minutes
+        expr: job:http_latency_p99:rate5m > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p99 latency on {{ $labels.job }}"
+          description: >
+            p99 HTTP latency for {{ $labels.job }} is
+            {{ $value | humanizeDuration }} (threshold 500 ms)
+            over the last 10 minutes.
+          runbook_url: "https://example.com/docs/runbooks/HighLatency.md"
+
+      - alert: HighLatencyP95
+        expr: job:http_latency_p95:rate5m > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 latency on {{ $labels.job }}"
+          description: >
+            p95 HTTP latency for {{ $labels.job }} is
+            {{ $value | humanizeDuration }} (threshold 200 ms).
+          runbook_url: "https://example.com/docs/runbooks/HighLatency.md"
+
+  # ===========================================================================
+  # MULTI-WINDOW MULTI-BURN-RATE SLO ALERTS
+  # ===========================================================================
+  #
+  # SLO: 99.9% availability over a 30-day rolling window.
+  # Error budget fraction:  1 - 0.999 = 0.001  (0.1%)
+  #
+  # Burn-rate B means we consume B × error-budget per unit time.
+  # At B=1 we exhaust the budget exactly at the end of the window.
+  #
+  # Two alert tiers (per Google SRE Workbook chapter 5):
+  #
+  #   Tier 1 — FAST BURN (page immediately)
+  #     Detects an outage that would exhaust the budget within ~3.3 hours.
+  #     Condition: burn-rate > 14.4  on BOTH a short (5 m) AND long (1 h) window.
+  #     Rationale: 14.4 = 1% of 30d / 5m  (worst-case sensitivity).
+  #     The 1 h window prevents false pages from short spikes.
+  #
+  #   Tier 2 — SLOW BURN (ticket / low-urgency page)
+  #     Detects sustained degradation that would exhaust the budget in ~5 days.
+  #     Condition: burn-rate > 6  on BOTH a medium (30 m) AND long (6 h) window.
+  #     Rationale: 6 = ~5% of 30d / 6h.
+  #
+  # Error-budget fraction consumed when alert fires:
+  #   Tier 1: 14.4 × (1/12)  = ~2%   (alerts after consuming 2% of monthly budget)
+  #   Tier 2:  6   × (1/12)  = ~5%
+  #
+  # Expressions use the pre-computed recording rules from recording.yml.
+  # The (> 0) guard prevents NaN when traffic is zero.
+  #
+  # NOTE: Replace `job=~"user|gateway|notification|audit"` with specific job
+  # labels if you want per-service SLOs with different objectives.
+  # ===========================================================================
+  - name: slo_error_budget_burn_rate
+    rules:
+
+      # -----------------------------------------------------------------------
+      # Tier 1 — Fast Burn  (critical / page)
+      # Fires when burn-rate > 14.4 on BOTH 5-minute and 1-hour windows.
+      # This catches acute outages quickly while the 1h anchor prevents
+      # false positives from momentary spikes.
+      # -----------------------------------------------------------------------
+      - alert: SLOErrorBudgetFastBurn
+        expr: |
+          # Short window: 5-minute error ratio / error-budget-fraction
+          (
+            job:http_error_ratio:rate5m{job=~"user|gateway|notification|audit"}
+            / 0.001
+          ) > 14.4
+          and
+          # Long window anchor: 1-hour error ratio / error-budget-fraction
+          (
+            job:http_error_ratio:rate1h{job=~"user|gateway|notification|audit"}
+            / 0.001
+          ) > 14.4
+        # No `for:` clause — multi-window approach provides the stability;
+        # adding `for: 2m` is acceptable to further reduce noise.
+        labels:
+          severity: critical
+          slo:      http_availability_999
+          tier:     fast_burn
+        annotations:
+          summary: >
+            SLO fast burn on {{ $labels.job }}:
+            burn-rate {{ printf "%.1f" $value }}× (threshold 14.4×)
+          description: >
+            The 99.9% availability SLO for {{ $labels.job }} is burning error
+            budget at {{ printf "%.1f" $value }}× the sustainable rate over
+            both the 5-minute and 1-hour windows.  At this rate the entire
+            monthly error budget will be consumed in
+            ~{{ printf "%.1f" (div 720.0 $value) }} hours.
+            Immediate investigation required.
+          runbook_url: "https://example.com/docs/runbooks/SLOErrorBudgetBurn.md"
+
+      # -----------------------------------------------------------------------
+      # Tier 2 — Slow Burn  (warning / ticket)
+      # Fires when burn-rate > 6 on BOTH 30-minute and 6-hour windows.
+      # Catches gradual degradation that would exhaust the budget in ~5 days.
+      # -----------------------------------------------------------------------
+      - alert: SLOErrorBudgetSlowBurn
+        expr: |
+          # Short window: 30-minute error ratio / error-budget-fraction
+          (
+            job:http_error_ratio:rate30m{job=~"user|gateway|notification|audit"}
+            / 0.001
+          ) > 6
+          and
+          # Long window anchor: 6-hour error ratio / error-budget-fraction
+          (
+            job:http_error_ratio:rate6h{job=~"user|gateway|notification|audit"}
+            / 0.001
+          ) > 6
+        for: 15m   # brief stabilisation period to filter transient spikes
+        labels:
+          severity: warning
+          slo:      http_availability_999
+          tier:     slow_burn
+        annotations:
+          summary: >
+            SLO slow burn on {{ $labels.job }}:
+            burn-rate {{ printf "%.1f" $value }}× (threshold 6×)
+          description: >
+            {{ $labels.job }} is steadily burning error budget at
+            {{ printf "%.1f" $value }}× the sustainable rate over the
+            30-minute and 6-hour windows.  If sustained, the monthly error
+            budget will be exhausted in ~{{ printf "%.0f" (div 4320.0 $value) }}
+            minutes.  Investigate during business hours.
+          runbook_url: "https://example.com/docs/runbooks/SLOErrorBudgetBurn.md"
+
+  # ===========================================================================
+  # OUTBOX (user-service transactional outbox pattern)
+  # ===========================================================================
+  - name: outbox
+    rules:
+
+      - alert: OutboxPublishErrors
+        # Any non-zero publish error rate sustained for 5 minutes.
+        expr: rate(user_outbox_publish_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service:  user
+        annotations:
+          summary: "Outbox publish errors on user-service"
+          description: >
+            user-service outbox publisher is experiencing errors:
+            {{ $value | humanize }} errors/sec over the last 5 minutes.
+            Events may be delayed or lost if the backlog grows.
+          runbook_url: "https://example.com/docs/runbooks/OutboxPublishErrors.md"
+
+      - alert: OutboxBacklogGrowing
+        # Pending events gauge > 100 and increasing for 10 minutes.
+        # delta() > 0 means the gauge increased over the last 10 minutes.
+        expr: |
+          user_outbox_pending_events > 100
+          and
+          delta(user_outbox_pending_events[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+          service:  user
+        annotations:
+          summary: "Outbox backlog is growing on user-service"
+          description: >
+            user_outbox_pending_events is {{ $value }} and has been increasing
+            for 10 minutes.  The outbox relay may be stuck or falling behind
+            Kafka throughput.
+          runbook_url: "https://example.com/docs/runbooks/OutboxBacklogGrowing.md"
+
+      - alert: OutboxBacklogCritical
+        expr: user_outbox_pending_events > 1000
+        for: 5m
+        labels:
+          severity: critical
+          service:  user
+        annotations:
+          summary: "Outbox backlog critical (>1000 events)"
+          description: >
+            user_outbox_pending_events is {{ $value }}.  Downstream consumers
+            (notification, audit) will receive stale events.  Investigate the
+            outbox relay and Kafka broker immediately.
+          runbook_url: "https://example.com/docs/runbooks/OutboxBacklogGrowing.md"
+
+  # ===========================================================================
+  # KUBERNETES (requires kube-state-metrics — comment these out in docker-compose)
+  # ===========================================================================
+  - name: kubernetes
+    rules:
+
+      # Requires: kube-state-metrics (installed by kube-prometheus-stack)
+      - alert: KubePodCrashLooping
+        expr: |
+          rate(kube_pod_container_status_restarts_total{
+            namespace="platform"
+          }[15m]) * 60 > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Pod {{ $labels.pod }} is crash-looping"
+          description: >
+            Pod {{ $labels.namespace }}/{{ $labels.pod }} container
+            {{ $labels.container }} has restarted
+            {{ printf "%.0f" $value }} times/min over the last 15 minutes.
+          runbook_url: "https://example.com/docs/runbooks/KubePodCrashLooping.md"
+
+      - alert: KubePodNotReady
+        expr: |
+          kube_pod_status_ready{
+            namespace="platform",
+            condition="true"
+          } == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pod {{ $labels.pod }} is not Ready"
+          description: >
+            Pod {{ $labels.namespace }}/{{ $labels.pod }} has not been in the
+            Ready state for 5 minutes.  Check liveness/readiness probes.
+          runbook_url: "https://example.com/docs/runbooks/KubePodNotReady.md"

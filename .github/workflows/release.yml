@@ -1,0 +1,233 @@
+# =============================================================================
+# release.yml — Publish release artifacts on version tags (v*)
+#
+# Triggered by: git push origin v1.2.3
+#
+# What this workflow does, in order:
+#   1. Build & push multi-arch (amd64 + arm64) images to GHCR for all 4 services
+#   2. Generate a CycloneDX SBOM per image and attach it to the release
+#   3. Sign each image with cosign keyless (Sigstore OIDC — no long-lived key)
+#   4. Run Trivy image scan (fail on HIGH/CRITICAL; skip list in trivy-ignore.yml)
+#   5. Create a GitHub Release with auto-generated changelog
+# =============================================================================
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"   # e.g. v1.0.0, v2.3.4-rc.1
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false   # never cancel a release in flight
+
+permissions:
+  contents: write      # create GitHub Release & upload assets
+  packages: write      # push to GHCR
+  id-token: write      # cosign OIDC keyless signing
+  security-events: write  # upload Trivy SARIF
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_OWNER: jahidul-mallick
+  GO_VERSION: "1.25"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # docker — matrix build, tag, and push multi-arch images to GHCR
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Build & Push (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [user, gateway, notification, audit]
+
+    # Expose the image digest output so the sign/scan jobs can reference it.
+    outputs:
+      # Each service writes its digest; later jobs iterate the matrix outputs.
+      # GitHub doesn't support dynamic matrix outputs cleanly, so we use a
+      # fixed set per service. The sign job reads them via fromJSON.
+      user-digest:         ${{ steps.build.outputs.digest }}
+      gateway-digest:      ${{ steps.build.outputs.digest }}
+      notification-digest: ${{ steps.build.outputs.digest }}
+      audit-digest:        ${{ steps.build.outputs.digest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # QEMU enables cross-compilation for arm64 on the amd64 runner.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Authenticate to GHCR using the workflow's GITHUB_TOKEN (no secrets needed).
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Generate OCI-compliant image metadata / tags:
+      #   - semver tag (e.g. 1.2.3)
+      #   - major.minor shorthand (e.g. 1.2)
+      #   - git SHA (sha-a1b2c3d)
+      #   - "latest" for full releases (not pre-releases)
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.service }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.service }}
+            org.opencontainers.image.description=go-microservices-production-template / ${{ matrix.service }} service
+            org.opencontainers.image.vendor=jahidul-mallick
+            org.opencontainers.image.licenses=MIT
+
+      - name: Gather build args
+        id: buildargs
+        run: |
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          # Strip the leading 'v' for VERSION build arg.
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      # Build and push both platforms in one step; capture the image digest for signing.
+      - name: Build and push ${{ matrix.service }}
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SERVICE=${{ matrix.service }}
+            VERSION=${{ steps.buildargs.outputs.version }}
+            COMMIT=${{ steps.buildargs.outputs.commit }}
+            BUILD_DATE=${{ steps.buildargs.outputs.build_date }}
+          # Use GitHub cache for fast layer reuse across release runs.
+          cache-from: type=gha,scope=release-${{ matrix.service }}
+          cache-to: type=gha,scope=release-${{ matrix.service }},mode=max
+          # Output the image digest (sha256:...) for provenance/signing.
+          provenance: false   # keep the manifest list clean; we sign via cosign
+
+      # ----- SBOM generation -----------------------------------------------
+      # anchore/sbom-action runs syft against the pushed image and attaches
+      # a CycloneDX SBOM to the release assets.
+      - name: Generate SBOM (${{ matrix.service }})
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}
+          artifact-name: sbom-${{ matrix.service }}.cdx.json
+          output-file: sbom-${{ matrix.service }}.cdx.json
+          format: cyclonedx-json
+          upload-artifact: true
+          upload-release-assets: true
+
+      # ----- Cosign keyless signing -----------------------------------------
+      # Signs the image using Sigstore's OIDC keyless flow.
+      # id-token: write is required above. No long-lived key is needed —
+      # the identity is bound to the GitHub Actions OIDC token for this repo.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign image (${{ matrix.service }})
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_REF: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.service }}
+        run: |
+          cosign sign --yes "${IMAGE_REF}@${DIGEST}"
+
+      # ----- Trivy image scan -----------------------------------------------
+      # Scan the freshly pushed image. Fails if HIGH or CRITICAL CVEs are found.
+      # To allowlist a specific CVE: add it to .github/trivy-ignore.txt
+      - name: Trivy image scan (${{ matrix.service }})
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}
+          format: sarif
+          output: trivy-${{ matrix.service }}.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+          trivyignores: .github/trivy-ignore.txt
+
+      - name: Upload Trivy SARIF (${{ matrix.service }})
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()   # upload even when scan found issues
+        with:
+          sarif_file: trivy-${{ matrix.service }}.sarif
+          category: trivy-${{ matrix.service }}
+
+  # ---------------------------------------------------------------------------
+  # release — create a GitHub Release with auto-generated changelog
+  # ---------------------------------------------------------------------------
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    needs: docker
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Download all SBOM artifacts generated by the docker matrix job.
+      - name: Download SBOM artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sbom-*.cdx.json
+          merge-multiple: true
+
+      # softprops/action-gh-release creates (or updates) the GitHub Release.
+      # Auto-generated notes pulls commits/PRs since the previous tag.
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            sbom-*.cdx.json
+          body_prefix: |
+            ## Docker Images
+
+            All images are published to GHCR and signed with cosign (Sigstore keyless):
+
+            | Service | Image |
+            |---------|-------|
+            | user | `ghcr.io/jahidul-mallick/user:${{ github.ref_name }}` |
+            | gateway | `ghcr.io/jahidul-mallick/gateway:${{ github.ref_name }}` |
+            | notification | `ghcr.io/jahidul-mallick/notification:${{ github.ref_name }}` |
+            | audit | `ghcr.io/jahidul-mallick/audit:${{ github.ref_name }}` |
+
+            Verify an image signature:
+            ```bash
+            cosign verify \
+              --certificate-identity-regexp="https://github.com/jahidul-mallick/go-microservices-production-template" \
+              --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+              ghcr.io/jahidul-mallick/user:${{ github.ref_name }}
+            ```
+
+            SBOMs (CycloneDX JSON) are attached as release assets.

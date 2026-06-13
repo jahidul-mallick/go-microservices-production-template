@@ -1,0 +1,134 @@
+# =============================================================================
+# OpenTelemetry Collector (contrib) — platform observability stack
+# Image: otel/opentelemetry-collector-contrib:0.116.0
+#
+# Data-flow:
+#   apps → otlp/grpc :4317 or otlp/http :4318
+#        → memory_limiter → batch → resource-enrichment
+#        → Jaeger (OTLP/gRPC)  +  debug logger
+#
+# Collector itself is scraped by Prometheus at :8889/metrics.
+# =============================================================================
+
+extensions:
+  health_check:
+    # Liveness endpoint: GET http://otel-collector:13133/
+    # Readiness endpoint: GET http://otel-collector:13133/ (same by default)
+    endpoint: "0.0.0.0:13133"
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "0.0.0.0:4317"   # all four services point here
+      http:
+        endpoint: "0.0.0.0:4318"   # useful for browser / SDK fallback
+
+processors:
+  # ----- 1. memory_limiter: must be first — prevents OOM kills ---------------
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512          # hard ceiling; adjust to pod resource limit
+    spike_limit_mib: 128    # allowed burst above steady-state
+
+  # ----- 2. batch: amortises export round-trips --------------------------------
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+    send_batch_max_size: 1024
+
+  # ----- 3. resourcedetection: stamp host/container metadata ------------------
+  resourcedetection/system:
+    detectors: [env, system]   # reads OTEL_RESOURCE_ATTRIBUTES env var, then OS
+    timeout: 5s
+    override: false            # do not overwrite attrs already set by the SDK
+
+  # ----- 4. resource: inject deployment.environment from compose env ----------
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: development       # override per environment (staging/prod)
+        action: upsert
+      - key: service.namespace
+        value: platform
+        action: upsert
+
+  # ----- 5. (OPTIONAL) Tail-based sampling — uncomment for production --------
+  # tailsampling:
+  #   decision_wait: 10s
+  #   num_traces: 100_000
+  #   expected_new_traces_per_sec: 200
+  #   policies:
+  #     - name: errors-policy
+  #       type: status_code
+  #       status_code: {status_codes: [ERROR]}
+  #     - name: slow-traces
+  #       type: latency
+  #       latency: {threshold_ms: 500}
+  #     - name: probabilistic-fallback
+  #       type: probabilistic
+  #       probabilistic: {sampling_percentage: 10}
+
+  # ----- 6. (ALTERNATIVE) Probabilistic sampler — simpler, head-based --------
+  # probabilisticsampler:
+  #   sampling_percentage: 100    # keep everything locally; lower in prod
+
+exporters:
+  # ----- Jaeger via OTLP/gRPC -------------------------------------------------
+  otlp/jaeger:
+    endpoint: "jaeger:4317"
+    tls:
+      insecure: true   # Jaeger all-in-one has no TLS in dev; add certs in prod
+
+  # ----- Debug (structured log to collector stdout) ---------------------------
+  debug:
+    verbosity: basic          # 'detailed' shows span attributes; noisy in prod
+
+  # ----- Prometheus exporter (collector's own span metrics) -------------------
+  # Exposes span-based RED metrics at http://otel-collector:8889/metrics.
+  # Prometheus scrapes this endpoint (see prometheus.yml).
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    namespace: otelcol         # prefix: otelcol_*
+    enable_open_metrics: true
+
+service:
+  extensions: [health_check]
+
+  pipelines:
+    # ---- Traces ---------------------------------------------------------------
+    traces:
+      receivers:  [otlp]
+      processors:
+        - memory_limiter
+        - resourcedetection/system
+        - resource
+        - batch
+      exporters:  [otlp/jaeger, debug]
+
+    # ---- Metrics (collector internal + any future SDK metrics) ----------------
+    metrics:
+      receivers:  [otlp]
+      processors:
+        - memory_limiter
+        - resourcedetection/system
+        - resource
+        - batch
+      exporters:  [prometheus, debug]
+
+    # ---- Logs pipeline (OPTIONAL — enable if you route logs via OTLP) --------
+    # The current stack uses promtail→Loki for log ingestion; this pipeline is
+    # kept here for when the Go SDK otellog appender is wired up.
+    #
+    # logs:
+    #   receivers:  [otlp]
+    #   processors:
+    #     - memory_limiter
+    #     - resourcedetection/system
+    #     - resource
+    #     - batch
+    #   exporters:  [debug]
+    #   # Add an otlphttp/loki exporter here to push OTLP logs to Loki 3.x:
+    #   # otlphttp/loki:
+    #   #   endpoint: "http://loki:3100/otlp"
+    #   #   tls: {insecure: true}

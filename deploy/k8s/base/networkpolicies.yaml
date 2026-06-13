@@ -1,0 +1,343 @@
+# networkpolicies.yaml — Default-deny + explicit-allow NetworkPolicies.
+#
+# Topology:
+#   internet → [NGINX Ingress / Istio GW] → api-gateway → user-service
+#                                                        → (Kafka pub)
+#   Kafka → notification-service
+#   Kafka → audit-service
+#   Prometheus → :9091/metrics on all services
+#
+# Each service gets:
+#   1. A default-deny policy (no ingress, no egress rules).
+#   2. An allow-ingress policy (from mesh peers, prometheus, istio-system).
+#   3. An allow-egress policy (DNS, Kafka, Postgres, Redis, OTLP, mesh).
+---
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  DEFAULT DENY — one per service                                          ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-user-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: user
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-api-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-notification-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: notification
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-audit-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: audit
+  policyTypes: [Ingress, Egress]
+---
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ALLOW INGRESS — user-service                                            ║
+# ║  Sources: api-gateway (mesh), Prometheus, Istio ingressgateway           ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-user-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: user
+  policyTypes: [Ingress]
+  ingress:
+    # api-gateway → user-service (HTTP 8080 + gRPC 9090)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+      ports:
+        - port: 8080
+          protocol: TCP
+        - port: 9090
+          protocol: TCP
+    # Prometheus scrape → admin :9091
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9091
+          protocol: TCP
+    # Istio ingress gateway (health checks via mesh)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 9091
+          protocol: TCP
+---
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ALLOW INGRESS — api-gateway                                             ║
+# ║  Sources: NGINX Ingress / Istio GW (from istio-system), Prometheus       ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-api-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway
+  policyTypes: [Ingress]
+  ingress:
+    # Istio ingressgateway → api-gateway HTTP 8000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 8000
+          protocol: TCP
+    # NGINX Ingress controller (may be in ingress-nginx namespace)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8000
+          protocol: TCP
+    # Prometheus scrape
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9091
+          protocol: TCP
+---
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ALLOW INGRESS — notification-service (admin only)                       ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-notification-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: notification
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9091
+          protocol: TCP
+---
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ALLOW INGRESS — audit-service (admin only)                              ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-audit-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: audit
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9091
+          protocol: TCP
+---
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ALLOW EGRESS — shared egress rules for all services                     ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+
+# user-service egress: DNS, Postgres, Redis, Kafka, OTLP, Istio control plane
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-user-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: user
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - ports: [{port: 5432, protocol: TCP}]    # Postgres
+    - ports: [{port: 6379, protocol: TCP}]    # Redis
+    - ports: [{port: 9092, protocol: TCP}]    # Kafka
+    - ports: [{port: 4317, protocol: TCP}]    # OTLP gRPC
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15012
+          protocol: TCP
+---
+# api-gateway egress: DNS, user-service (8080+9090), Kafka, OTLP, Istio
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-api-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels:
+              app: user
+      ports:
+        - port: 8080
+          protocol: TCP
+        - port: 9090
+          protocol: TCP
+    - ports: [{port: 9092, protocol: TCP}]    # Kafka (if gateway publishes events)
+    - ports: [{port: 4317, protocol: TCP}]    # OTLP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15012
+          protocol: TCP
+---
+# notification-service egress: DNS, Kafka, OTLP, Istio
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-notification-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: notification
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - ports: [{port: 9092, protocol: TCP}]
+    - ports: [{port: 4317, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15012
+          protocol: TCP
+---
+# audit-service egress: DNS, Kafka, Postgres (future), OTLP, Istio
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-audit-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  podSelector:
+    matchLabels:
+      app: audit
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - ports: [{port: 9092, protocol: TCP}]
+    - ports: [{port: 5432, protocol: TCP}]    # Postgres (future audit backend)
+    - ports: [{port: 4317, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15012
+          protocol: TCP

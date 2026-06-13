@@ -1,0 +1,33 @@
+# CODEOWNERS — automatic reviewer assignment and ownership boundaries.
+# This is how a single-module monorepo scales to 100+ engineers: each
+# directory has an accountable team. See docs/adr/0002-monorepo-single-module.md
+#
+# Syntax: <path glob>  <owner> [<owner>...]
+# Owners can be @users or @org/teams.
+
+# Default owner for everything not matched below.
+*                               @jahidul-mallick
+
+# --- Platform / shared libraries (highest blast radius) ----------------------
+/pkg/                           @jahidul-mallick   # @org/platform-team
+/api/proto/                     @jahidul-mallick   # @org/platform-team @org/api-council
+
+# --- Service ownership -------------------------------------------------------
+/services/user/                 @jahidul-mallick   # @org/identity-team
+/services/notification/         @jahidul-mallick   # @org/messaging-team
+/services/audit/                @jahidul-mallick   # @org/compliance-team
+/services/gateway/              @jahidul-mallick   # @org/edge-team
+
+# --- Infrastructure & delivery ----------------------------------------------
+/deploy/terraform/              @jahidul-mallick   # @org/cloud-platform
+/deploy/helm/                   @jahidul-mallick   # @org/cloud-platform
+/deploy/k8s/                    @jahidul-mallick   # @org/cloud-platform
+/deploy/istio/                  @jahidul-mallick   # @org/cloud-platform @org/security
+/observability/                 @jahidul-mallick   # @org/sre
+/.github/                       @jahidul-mallick   # @org/cloud-platform
+/ci/                            @jahidul-mallick   # @org/cloud-platform
+
+# --- Docs & governance -------------------------------------------------------
+/docs/adr/                      @jahidul-mallick   # @org/staff-eng
+/docs/                          @jahidul-mallick
+/SECURITY.md                    @jahidul-mallick   # @org/security

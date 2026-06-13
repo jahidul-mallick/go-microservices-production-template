@@ -1,0 +1,58 @@
+# gateway.yaml — Istio Gateway resource.
+#
+# The Gateway configures the Istio ingressgateway (a dedicated Envoy proxy
+# deployed in istio-system) to:
+#   1. Terminate TLS for the platform host.
+#   2. Redirect HTTP → HTTPS (HTTP port 80 listener with 301 redirect).
+#   3. Forward decrypted traffic to the VirtualService.
+#
+# TLS credential:
+#   The Secret `platform-gateway-tls` must be in the istio-system namespace
+#   (the ingressgateway reads Secrets from its own namespace).
+#   Create with cert-manager + Let's Encrypt, or:
+#     kubectl create secret tls platform-gateway-tls \
+#       --cert=tls.crt --key=tls.key -n istio-system
+#
+# The VirtualService (virtualservice.yaml) binds to this Gateway via the
+# `gateways: [platform/platform-gateway]` reference.
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: platform-gateway
+  namespace: platform   # Gateway CR lives in platform namespace; selector targets istio-system ingress pod
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # selector targets the Istio ingressgateway pod labels.
+  # The default Istio install labels the ingress pod with istio: ingressgateway.
+  selector:
+    istio: ingressgateway
+  servers:
+    # ── HTTPS listener ─────────────────────────────────────────────────────
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - "api.platform.example"
+      tls:
+        # SIMPLE: the Gateway terminates TLS.  Traffic from Gateway → sidecar
+        # is then re-encrypted with mTLS (ISTIO_MUTUAL).
+        mode: SIMPLE
+        # credentialName references a k8s Secret in the istio-system namespace.
+        credentialName: platform-gateway-tls
+
+    # ── HTTP listener: redirect to HTTPS ───────────────────────────────────
+    # Rather than dropping HTTP traffic, we redirect so that HTTP clients
+    # (browsers, curl) are automatically upgraded to HTTPS.
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - "api.platform.example"
+      tls:
+        # REDIRECT: any HTTP request gets a 301 to the HTTPS equivalent.
+        httpsRedirect: true

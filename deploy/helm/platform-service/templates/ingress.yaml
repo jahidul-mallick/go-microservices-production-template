@@ -1,0 +1,64 @@
+{{/*
+ingress.yaml — NGINX Ingress resource (optional — only api-gateway uses it).
+
+The Ingress is disabled by default (ingress.enabled: false).  The api-gateway
+values file enables it.  In the Istio mesh the Gateway + VirtualService
+resources (deploy/istio/) handle TLS termination and routing — the NGINX
+Ingress is an alternative for clusters without Istio, or for exposing a
+secondary non-mesh endpoint.
+
+Annotation notes:
+  - proxy-body-size: prevents 413 errors for large request bodies.
+  - proxy-read-timeout: aligns with the service's HTTP_WRITE_TIMEOUT.
+  - ssl-redirect: enforces HTTPS at the ingress level.
+*/}}
+{{- if .Values.ingress.enabled -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "platform-service.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: {{ index .Values.ingress.annotations "nginx.ingress.kubernetes.io/proxy-body-size" | default "8m" | quote }}
+    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ index .Values.ingress.annotations "nginx.ingress.kubernetes.io/proxy-read-timeout" | default "60" | quote }}
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    # Enable HTTP/2 for gRPC-web or browser streaming if needed.
+    nginx.ingress.kubernetes.io/http2-push-preload: "true"
+    {{- range $key, $val := .Values.ingress.annotations }}
+    {{- if and (ne $key "nginx.ingress.kubernetes.io/proxy-body-size") (ne $key "nginx.ingress.kubernetes.io/proxy-read-timeout") }}
+    {{ $key }}: {{ $val | quote }}
+    {{- end }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- range .Values.ingress.tls }}
+    - hosts:
+        {{- range .hosts }}
+        - {{ . | quote }}
+        {{- end }}
+      secretName: {{ .secretName }}
+    {{- end }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                # Route to the service's public HTTP port (named "http").
+                name: {{ include "platform-service.fullname" $ }}
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+{{- end }}

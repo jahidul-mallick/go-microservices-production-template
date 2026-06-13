@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+// platform.user.v1 is the User domain's external contract. It is consumed by
+// the API gateway and by other services over gRPC. Treat it as a published,
+// versioned API: additive changes only within v1; breaking changes ⇒ v2.
+package platform.user.v1;
+
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "platform/common/v1/types.proto";
+
+// User is the canonical representation of a platform user.
+message User {
+  string id = 1;          // server-assigned UUID
+  string email = 2;       // unique, normalized to lower-case
+  string full_name = 3;
+  UserStatus status = 4;
+  repeated string roles = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+// UserStatus is the account lifecycle state.
+enum UserStatus {
+  USER_STATUS_UNSPECIFIED = 0;
+  USER_STATUS_ACTIVE = 1;
+  USER_STATUS_SUSPENDED = 2;
+  USER_STATUS_DEACTIVATED = 3;
+}
+
+message CreateUserRequest {
+  string email = 1;
+  string full_name = 2;
+  string password = 3;        // hashed server-side; never stored or logged in clear
+  repeated string roles = 4;
+}
+message CreateUserResponse {
+  User user = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+message GetUserResponse {
+  User user = 1;
+}
+
+message UpdateUserRequest {
+  string id = 1;
+  // Only the fields named in update_mask are modified (partial update / PATCH).
+  User user = 2;
+  google.protobuf.FieldMask update_mask = 3;
+}
+message UpdateUserResponse {
+  User user = 1;
+}
+
+message DeleteUserRequest {
+  string id = 1;
+}
+message DeleteUserResponse {}
+
+message ListUsersRequest {
+  platform.common.v1.PageRequest page = 1;
+  // Optional case-insensitive filter on email/full_name.
+  string query = 2;
+  platform.common.v1.SortOrder order = 3;
+}
+message ListUsersResponse {
+  repeated User users = 1;
+  platform.common.v1.PageResponse page = 2;
+}
+
+// UserService is the gRPC contract for the User domain. Method/field semantics
+// mirror the REST surface so the gateway can map 1:1.
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+  rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
+  rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+}

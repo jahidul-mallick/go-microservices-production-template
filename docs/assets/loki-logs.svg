@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-label="Loki logs explorer correlated by trace_id">
+  <defs>
+    <style>
+      .t { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .m { font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+    </style>
+  </defs>
+  <rect width="1280" height="520" fill="#111217"/>
+
+  <!-- header -->
+  <rect x="0" y="0" width="1280" height="46" fill="#0b0c0e"/><line x1="0" y1="46" x2="1280" y2="46" stroke="#23262b"/>
+  <circle cx="26" cy="23" r="9" fill="#f15a29"/><text x="26" y="27" class="t" font-size="11" text-anchor="middle" font-weight="700" fill="#fff">G</text>
+  <text x="48" y="28" class="t" font-size="15" font-weight="700" fill="#d8d9da">Explore · Loki</text>
+  <text x="1142" y="28" class="m" font-size="12" fill="#7b8087">🕑 Last 15m</text>
+
+  <!-- query bar -->
+  <g transform="translate(24,60)">
+    <rect width="1232" height="34" rx="6" fill="#181b1f" stroke="#2a2e34"/>
+    <text class="m" x="14" y="22" font-size="12.5">
+      <tspan fill="#7b8087">{</tspan><tspan fill="#73bf69">service</tspan><tspan fill="#7b8087">=~</tspan><tspan fill="#ce9178">"user-service|gateway|notification|audit"</tspan><tspan fill="#7b8087">} | </tspan><tspan fill="#5794f2">json</tspan><tspan fill="#7b8087"> | </tspan><tspan fill="#73bf69">trace_id</tspan><tspan fill="#7b8087">=</tspan><tspan fill="#ce9178">"4bf92f3577b34da6"</tspan>
+    </text>
+  </g>
+
+  <!-- log volume histogram -->
+  <text class="t" x="24" y="118" font-size="12" fill="#7b8087">Log volume</text>
+  <g transform="translate(24,124)">
+    <line x1="0" y1="56" x2="1232" y2="56" stroke="#23262b"/>
+    <g fill="#73bf69">
+      <rect x="20"  y="34" width="22" height="22"/><rect x="60" y="22" width="22" height="34"/><rect x="100" y="30" width="22" height="26"/>
+      <rect x="140" y="18" width="22" height="38"/><rect x="180" y="26" width="22" height="30"/><rect x="220" y="14" width="22" height="42"/>
+      <rect x="300" y="24" width="22" height="32"/><rect x="380" y="20" width="22" height="36"/><rect x="460" y="28" width="22" height="28"/>
+      <rect x="560" y="22" width="22" height="34"/><rect x="700" y="30" width="22" height="26"/><rect x="900" y="26" width="22" height="30"/>
+    </g>
+    <rect x="980"  y="20" width="22" height="36" fill="#fade2a"/>
+    <rect x="1120" y="16" width="22" height="40" fill="#f2495c"/>
+  </g>
+
+  <!-- log lines -->
+  <g class="m" font-size="11.5">
+    <!-- helper rows: time | level chip | service | message -->
+    <!-- row template colors: INFO #73bf69, DEBUG #7b8087, WARN #fade2a, ERROR #f2495c -->
+    <g transform="translate(24,200)">
+      <g>
+        <rect x="0" y="0" width="1232" height="30" fill="#15181d"/>
+        <text x="10" y="20" fill="#6b7178">12:04:01.221</text>
+        <rect x="116" y="7" width="42" height="16" rx="3" fill="#1d3220"/><text x="137" y="19" fill="#73bf69" text-anchor="middle">INFO</text>
+        <text x="172" y="20" fill="#9aa7b5">gateway</text>
+        <text x="262" y="20" fill="#c6cdd6">"http request" status=201 request_id=a1b2 </text><text x="640" y="20" fill="#5794f2">trace_id=4bf92f35</text>
+      </g>
+      <g transform="translate(0,32)">
+        <text x="10" y="20" fill="#6b7178">12:04:01.224</text>
+        <rect x="116" y="7" width="42" height="16" rx="3" fill="#1d3220"/><text x="137" y="19" fill="#73bf69" text-anchor="middle">INFO</text>
+        <text x="172" y="20" fill="#9aa7b5">user-service</text>
+        <text x="290" y="20" fill="#c6cdd6">"user created" user_id=7c9e6679 </text><text x="600" y="20" fill="#5794f2">trace_id=4bf92f35</text>
+      </g>
+      <g transform="translate(0,64)">
+        <rect x="0" y="0" width="1232" height="30" fill="#15181d"/>
+        <text x="10" y="20" fill="#6b7178">12:04:01.225</text>
+        <rect x="116" y="7" width="42" height="16" rx="3" fill="#1d3220"/><text x="137" y="19" fill="#73bf69" text-anchor="middle">INFO</text>
+        <text x="172" y="20" fill="#9aa7b5">user-service</text>
+        <text x="290" y="20" fill="#c6cdd6">"http request" status=201 duration=47ms </text><text x="640" y="20" fill="#5794f2">trace_id=4bf92f35</text>
+      </g>
+      <g transform="translate(0,96)">
+        <text x="10" y="20" fill="#6b7178">12:04:01.226</text>
+        <rect x="112" y="7" width="50" height="16" rx="3" fill="#22262c"/><text x="137" y="19" fill="#7b8087" text-anchor="middle">DEBUG</text>
+        <text x="172" y="20" fill="#9aa7b5">user-service</text>
+        <text x="290" y="20" fill="#c6cdd6">"outbox batch dispatched" count=1 </text><text x="600" y="20" fill="#5794f2">trace_id=4bf92f35</text>
+      </g>
+      <g transform="translate(0,128)">
+        <rect x="0" y="0" width="1232" height="30" fill="#15181d"/>
+        <text x="10" y="20" fill="#6b7178">12:04:02.231</text>
+        <rect x="116" y="7" width="42" height="16" rx="3" fill="#1d3220"/><text x="137" y="19" fill="#73bf69" text-anchor="middle">INFO</text>
+        <text x="172" y="20" fill="#9aa7b5">notification</text>
+        <text x="290" y="20" fill="#c6cdd6">"sending welcome notification" </text><text x="560" y="20" fill="#5794f2">trace_id=4bf92f35</text>
+      </g>
+      <g transform="translate(0,160)">
+        <text x="10" y="20" fill="#6b7178">12:04:02.232</text>
+        <rect x="116" y="7" width="42" height="16" rx="3" fill="#1d3220"/><text x="137" y="19" fill="#73bf69" text-anchor="middle">INFO</text>
+        <text x="172" y="20" fill="#9aa7b5">audit</text>
+        <text x="234" y="20" fill="#ff9830">log_type=audit</text>
+        <text x="346" y="20" fill="#c6cdd6">"audit.event" action=platform.user.created.v1 </text><text x="720" y="20" fill="#5794f2">trace_id=4bf92f35</text>
+      </g>
+      <g transform="translate(0,192)">
+        <rect x="0" y="0" width="1232" height="30" fill="#15181d"/>
+        <text x="10" y="20" fill="#6b7178">12:04:05.880</text>
+        <rect x="114" y="7" width="46" height="16" rx="3" fill="#32300f"/><text x="137" y="19" fill="#fade2a" text-anchor="middle">WARN</text>
+        <text x="172" y="20" fill="#9aa7b5">user-service</text>
+        <text x="290" y="20" fill="#c6cdd6">"cache get failed; falling back to db" </text><text x="610" y="20" fill="#6b7178">trace_id=9aef21c4</text>
+      </g>
+      <g transform="translate(0,224)">
+        <text x="10" y="20" fill="#6b7178">12:04:09.142</text>
+        <rect x="113" y="7" width="48" height="16" rx="3" fill="#3a1417"/><text x="137" y="19" fill="#f2495c" text-anchor="middle">ERROR</text>
+        <text x="172" y="20" fill="#9aa7b5">user-service</text>
+        <text x="290" y="20" fill="#c6cdd6">"request failed" code=internal path=/api/v1/users </text><text x="700" y="20" fill="#6b7178">trace_id=2b71d0a9</text>
+      </g>
+    </g>
+    <text x="24" y="486" class="t" font-size="11" fill="#586173">Blue trace_id values are a Loki derived field — click to jump straight to the matching Jaeger trace.</text>
+  </g>
+</svg>

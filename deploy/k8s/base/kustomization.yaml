@@ -1,0 +1,41 @@
+# kustomization.yaml — Base Kustomize manifest.
+#
+# This base is environment-agnostic.  All environment differences (replica
+# counts, image tags, resources, env vars) are applied via overlays.
+#
+# Usage:
+#   kubectl apply -k deploy/k8s/base/           # raw base (rarely done)
+#   kubectl apply -k deploy/k8s/overlays/prod/  # production overlay (preferred)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: platform
+
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - configmap.yaml
+  - secret.yaml
+  - deployments.yaml
+  - services.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicies.yaml
+  - ingress.yaml
+
+# Common labels applied to ALL resources in this base.
+# Overlays may add additional labels via their own kustomization.yaml.
+commonLabels:
+  app.kubernetes.io/part-of: platform
+  app.kubernetes.io/managed-by: kustomize
+
+# Images block: overlays override the tag to promote specific image versions.
+images:
+  - name: ghcr.io/jahidul-mallick/user
+    newTag: "0.1.0"
+  - name: ghcr.io/jahidul-mallick/gateway
+    newTag: "0.1.0"
+  - name: ghcr.io/jahidul-mallick/notification
+    newTag: "0.1.0"
+  - name: ghcr.io/jahidul-mallick/audit
+    newTag: "0.1.0"

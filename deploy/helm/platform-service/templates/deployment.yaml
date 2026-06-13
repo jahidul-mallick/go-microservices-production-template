@@ -1,0 +1,172 @@
+{{/*
+deployment.yaml — Core workload resource.
+
+Design decisions documented inline:
+  - envFrom (ConfigMap + Secret) instead of individual env entries keeps the
+    Deployment YAML stable; adding a new var only touches the ConfigMap/Secret.
+  - readOnlyRootFilesystem: true — if a service needs writable dirs (e.g. /tmp
+    for cert rotation), add an emptyDir volume via extraVolumes.
+  - preStop hook (sleep) drains in-flight connections before SIGTERM fires;
+    combined with terminationGracePeriodSeconds this gives Envoy time to
+    complete active streams.
+  - startupProbe prevents premature liveness failures during slow DB migrations.
+  - revisionHistoryLimit: 5 bounds the number of old ReplicaSets kept (rollback
+    depth), avoiding unbounded etcd growth.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "platform-service.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+  {{- with .Values.deploymentAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "platform-service.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: {{ .Values.strategy.type }}
+    {{- if eq .Values.strategy.type "RollingUpdate" }}
+    rollingUpdate:
+      maxSurge: {{ .Values.strategy.rollingUpdate.maxSurge }}
+      # maxUnavailable: 0 guarantees zero-downtime deploys.  Combined with
+      # maxSurge: 1 this means we always run replicaCount pods during rollout.
+      maxUnavailable: {{ .Values.strategy.rollingUpdate.maxUnavailable }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "platform-service.labels" . | nindent 8 }}
+        # version label is used by Istio DestinationRule subsets for canary routing.
+        version: {{ .Values.image.tag | quote }}
+      annotations:
+        # Force a rolling restart whenever ConfigMap or Secret content changes.
+        # Without this, pods would keep stale env vars after a values-only change.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- if .Values.istio.inject }}
+        sidecar.istio.io/inject: "true"
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # serviceAccountName: explicitly set — never rely on "default".
+      serviceAccountName: {{ include "platform-service.serviceAccountName" . }}
+      automountServiceAccountToken: false
+
+      # Pod-level security context
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+
+      # Topology: prefer spreading across zones, then nodes (soft constraints).
+      topologySpreadConstraints:
+        {{- include "platform-service.topologySpreadConstraints" . | nindent 8 }}
+
+      affinity:
+        podAntiAffinity:
+          {{- with .Values.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution }}
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "platform-service.selectorLabels" $ | nindent 20 }}
+          {{- end }}
+
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      # terminationGracePeriodSeconds must be > preStopSleepSeconds so the
+      # process has time to drain before SIGKILL.
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      containers:
+        - name: {{ .Values.service.name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          # Container-level security context — most restrictive settings.
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+
+          ports:
+            {{- if .Values.ports.httpEnabled }}
+            - name: http
+              containerPort: {{ .Values.ports.http }}
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.ports.grpcEnabled }}
+            - name: grpc
+              containerPort: {{ .Values.ports.grpc }}
+              protocol: TCP
+            {{- end }}
+            # Admin port always present — probes + metrics scrape target it.
+            - name: http-admin
+              containerPort: {{ .Values.ports.admin }}
+              protocol: TCP
+
+          # Non-secret config injected first; Secret values override if keys
+          # collide (they won't in this chart — separate key sets).
+          envFrom:
+            - configMapRef:
+                name: {{ include "platform-service.configMapName" . }}
+            - secretRef:
+                name: {{ include "platform-service.secretName" . }}
+
+          # Lifecycle: preStop sleep lets the load balancer / Envoy drain before
+          # the process receives SIGTERM.  5 s is sufficient for most workloads.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep {{ .Values.preStopSleepSeconds }}"]
+
+          # --- Probes ---
+          # startupProbe: allows up to failureThreshold × periodSeconds for the
+          # service to pass /startupz.  While failing, liveness/readiness are
+          # suppressed.  This prevents killing a pod that is running migrations.
+          startupProbe:
+            {{- toYaml .Values.probes.startup | nindent 12 }}
+
+          # livenessProbe: if /livez fails 3× the pod is restarted.  The probe
+          # is intentionally simple (process alive? able to respond?) — it does
+          # NOT check downstream deps (that is readiness's job).
+          livenessProbe:
+            {{- toYaml .Values.probes.liveness | nindent 12 }}
+
+          # readinessProbe: if /readyz fails the pod is removed from the Service
+          # endpoints so traffic stops flowing to it.  The endpoint checks all
+          # dependencies (Postgres ping, Redis ping, Kafka reachability).
+          readinessProbe:
+            {{- toYaml .Values.probes.readiness | nindent 12 }}
+
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+
+          {{- with .Values.extraVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+
+      {{- with .Values.extraVolumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

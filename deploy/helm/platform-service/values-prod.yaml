@@ -1,0 +1,60 @@
+# =============================================================================
+# values-prod.yaml — production environment overrides.
+#
+# Production requirements:
+#   - HA replicas across zones.
+#   - Aggressive HPA max to handle traffic spikes.
+#   - Strict PDB to guarantee availability during node drains.
+#   - Low trace sampling (5%) to control OTLP egress costs.
+#   - Full NetworkPolicy enforcement.
+#   - Tighter resource requests (right-sized after load testing).
+#   - imagePullPolicy: IfNotPresent (images are immutably tagged; avoid extra pulls).
+# =============================================================================
+
+replicaCount: 3
+
+image:
+  pullPolicy: IfNotPresent
+
+env:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"   # 5% — balance cost vs. observability
+  AUTO_MIGRATE: "false"               # NEVER auto-migrate in production
+  AUTH_ENABLED: "true"
+  RATE_LIMIT_RPS: "200"
+  RATE_LIMIT_BURST: "400"
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+hpa:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 65   # scale earlier than dev to stay ahead of load
+  targetMemoryUtilizationPercentage: 75
+
+pdb:
+  enabled: true
+  minAvailable: 2                      # always keep 2/3 pods available
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack
+
+networkPolicy:
+  enabled: true
+
+terminationGracePeriodSeconds: 60     # prod needs more drain time than dev
+preStopSleepSeconds: 10

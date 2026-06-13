@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-label="Jaeger distributed trace waterfall">
+  <defs>
+    <style>
+      .t { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .m { font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+      .lbl{ fill:#c6cdd6; }
+      .mut{ fill:#7d8896; }
+    </style>
+  </defs>
+  <rect width="1280" height="520" fill="#0e1320"/>
+
+  <!-- header -->
+  <rect x="0" y="0" width="1280" height="58" fill="#0a0f1a"/>
+  <line x1="0" y1="58" x2="1280" y2="58" stroke="#1f2a3a"/>
+  <text class="t" x="24" y="26" font-size="16" font-weight="700" fill="#e6edf3">POST /api/v1/users</text>
+  <text class="m" x="24" y="46" font-size="12" fill="#7d8896">trace 4bf92f3577b34da6 · 47.3ms · 8 spans · 6 services</text>
+  <!-- service legend -->
+  <g class="t" font-size="11" fill="#9aa7b5">
+    <rect x="690" y="20" width="10" height="10" rx="2" fill="#58a6ff"/><text x="704" y="29">gateway</text>
+    <rect x="772" y="20" width="10" height="10" rx="2" fill="#00ADD8"/><text x="786" y="29">user-service</text>
+    <rect x="884" y="20" width="10" height="10" rx="2" fill="#56a3df"/><text x="898" y="29">postgres</text>
+    <rect x="966" y="20" width="10" height="10" rx="2" fill="#ff7b72"/><text x="980" y="29">redis</text>
+    <rect x="1030" y="20" width="10" height="10" rx="2" fill="#d29922"/><text x="1044" y="29">kafka/relay</text>
+    <rect x="1142" y="20" width="10" height="10" rx="2" fill="#a371f7"/><text x="1156" y="29">notification</text>
+  </g>
+
+  <!-- time ruler -->
+  <g class="m" font-size="10" fill="#5c6675">
+    <line x1="380" y1="78" x2="380" y2="470" stroke="#19222f"/>
+    <line x1="540" y1="78" x2="540" y2="470" stroke="#19222f"/>
+    <line x1="700" y1="78" x2="700" y2="470" stroke="#19222f"/>
+    <line x1="860" y1="78" x2="860" y2="470" stroke="#19222f"/>
+    <text x="380" y="74">0</text><text x="528" y="74">10ms</text><text x="688" y="74">20ms</text><text x="848" y="74">30ms</text>
+    <line x1="1000" y1="78" x2="1000" y2="470" stroke="#3a2d12" stroke-dasharray="4 4"/>
+    <text x="958" y="74" fill="#d29922">≈ 1s later</text>
+  </g>
+
+  <!-- waterfall rows -->
+  <g class="m" font-size="11.5">
+    <!-- 1 gateway -->
+    <text class="lbl" x="20" y="106">gateway · POST /api/v1/users</text><text class="mut" x="320" y="106" text-anchor="end">47.3ms</text>
+    <rect x="380" y="96" width="730" height="14" rx="3" fill="#58a6ff"/>
+    <!-- 2 user CreateUser -->
+    <text class="lbl" x="36" y="136">user · UserService.CreateUser</text><text class="mut" x="320" y="136" text-anchor="end">41.0ms</text>
+    <rect x="420" y="126" width="640" height="14" rx="3" fill="#00ADD8"/>
+    <!-- 3 app.Create -->
+    <text class="lbl" x="52" y="166">user · app.Create</text><text class="mut" x="320" y="166" text-anchor="end">39.0ms</text>
+    <rect x="436" y="156" width="610" height="14" rx="3" fill="#00ADD8" opacity="0.85"/>
+    <!-- 4 bcrypt -->
+    <text class="lbl" x="68" y="196">user · bcrypt.Hash</text><text class="mut" x="320" y="196" text-anchor="end">18.4ms</text>
+    <rect x="452" y="186" width="300" height="14" rx="3" fill="#7d8896"/>
+    <!-- 5 postgres tx -->
+    <text class="lbl" x="68" y="226">postgres · INSERT users+outbox (tx)</text><text class="mut" x="320" y="226" text-anchor="end">9.1ms</text>
+    <rect x="760" y="216" width="150" height="14" rx="3" fill="#56a3df"/>
+    <!-- 6 redis -->
+    <text class="lbl" x="68" y="256">redis · SETEX user:{id}</text><text class="mut" x="320" y="256" text-anchor="end">1.9ms</text>
+    <rect x="918" y="246" width="34" height="14" rx="3" fill="#ff7b72"/>
+
+    <!-- async boundary note -->
+    <text class="t" x="24" y="290" font-size="11" fill="#d29922">— async boundary: outbox relay continues the trace via W3C context in the event headers —</text>
+
+    <!-- 7 relay -> kafka -->
+    <text class="lbl" x="36" y="326">relay · produce → user.events.v1</text><text class="mut" x="320" y="326" text-anchor="end">6.2ms</text>
+    <rect x="1012" y="316" width="120" height="14" rx="3" fill="#d29922"/>
+    <!-- 8 notification.consume -->
+    <text class="lbl" x="52" y="356">notification · consume</text><text class="mut" x="320" y="356" text-anchor="end">4.8ms</text>
+    <rect x="1040" y="346" width="150" height="14" rx="3" fill="#a371f7"/>
+    <!-- 8b audit.consume -->
+    <text class="lbl" x="52" y="386">audit · consume</text><text class="mut" x="320" y="386" text-anchor="end">3.1ms</text>
+    <rect x="1040" y="376" width="120" height="14" rx="3" fill="#3fb950"/>
+  </g>
+
+  <!-- tags peek -->
+  <g class="m" font-size="10.5" fill="#6b7686">
+    <text x="24" y="432">span.tags  user.id=7c9e6679…  db.system=postgresql  messaging.system=kafka  http.status_code=201</text>
+    <text x="24" y="452" fill="#586173">click a span in Jaeger to expand tags, process, and logs — every service shares trace_id 4bf92f35…</text>
+  </g>
+</svg>

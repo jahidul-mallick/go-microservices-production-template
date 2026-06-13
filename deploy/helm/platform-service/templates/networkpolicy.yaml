@@ -1,0 +1,149 @@
+{{/*
+networkpolicy.yaml — Default-deny NetworkPolicy with explicit allow rules.
+
+Security posture:
+  - Default: deny ALL ingress and ALL egress.
+  - Allow ingress FROM: Istio ingress gateway, Prometheus scraper (to admin
+    port), the api-gateway (to user-service public ports), and other platform
+    services as needed.
+  - Allow egress TO: kube-dns (UDP+TCP 53), Postgres, Redis, Kafka, and the
+    OTLP collector.  Nothing else.
+
+Why default-deny matters even with Istio mTLS:
+  NetworkPolicy is enforced by the CNI plugin (e.g. Calico/Cilium) at the
+  kernel level — it blocks traffic BEFORE it reaches the Envoy sidecar.
+  Istio AuthorizationPolicy works at L7 inside the mesh.  Defence in depth
+  means both layers are needed.
+
+Adjust port numbers to match your actual infrastructure if they differ from
+the values in this chart.
+*/}}
+{{- if .Values.networkPolicy.enabled -}}
+# ── Default deny: block all ingress and egress unless explicitly allowed ──────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "platform-service.fullname" . }}-default-deny
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "platform-service.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  # No ingress/egress rules = deny all.
+---
+# ── Allow ingress from the Istio control plane (pilot, injection webhook) ─────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "platform-service.fullname" . }}-allow-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "platform-service.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Allow Istio sidecar-to-sidecar traffic (mTLS port 15008 / any port within
+    # mesh).  Istio sidecars in the same namespace need to talk to each other.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+      ports:
+        {{- if .Values.ports.httpEnabled }}
+        - port: {{ .Values.ports.http }}
+          protocol: TCP
+        {{- end }}
+        {{- if .Values.ports.grpcEnabled }}
+        - port: {{ .Values.ports.grpc }}
+          protocol: TCP
+        {{- end }}
+        - port: {{ .Values.ports.admin }}
+          protocol: TCP
+    # Allow ingress from Istio ingress gateway namespace (typically istio-system)
+    # to the admin port (health checks from gateway, etc.)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        {{- if .Values.ports.httpEnabled }}
+        - port: {{ .Values.ports.http }}
+          protocol: TCP
+        {{- end }}
+        - port: {{ .Values.ports.admin }}
+          protocol: TCP
+    # Allow Prometheus (running in monitoring namespace) to scrape /metrics on
+    # the admin port.  Prometheus Operator uses a dedicated ServiceAccount.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: {{ .Values.ports.admin }}
+          protocol: TCP
+---
+# ── Allow egress to essential dependencies ────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "platform-service.fullname" . }}-allow-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "platform-service.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    # kube-dns — required for all service-to-service DNS resolution.
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # Postgres — standard port 5432.
+    - ports:
+        - port: 5432
+          protocol: TCP
+    # Redis — standard port 6379.
+    - ports:
+        - port: 6379
+          protocol: TCP
+    # Kafka — standard broker port 9092.
+    - ports:
+        - port: 9092
+          protocol: TCP
+    # OTLP gRPC collector (traces/metrics export).
+    - ports:
+        - port: 4317
+          protocol: TCP
+    # Istio control plane (istiod) — for xDS config and mTLS cert distribution.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15012    # istiod xDS / cert signing
+          protocol: TCP
+        - port: 15014    # istiod debug/admin (optional)
+          protocol: TCP
+    # Allow egress within platform namespace (for inter-service calls).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+{{- end }}

@@ -1,0 +1,31 @@
+# Normalize line endings: LF in the repo, regardless of contributor OS.
+* text=auto eol=lf
+
+# Explicit text types (LF) — scripts & configs must stay LF to run in Linux/containers.
+*.go        text eol=lf
+*.sh        text eol=lf
+*.mod       text eol=lf
+*.sum       text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.json      text eol=lf
+*.tf        text eol=lf
+*.proto     text eol=lf
+*.sql       text eol=lf
+*.svg       text eol=lf
+Dockerfile  text eol=lf
+Makefile    text eol=lf
+Jenkinsfile text eol=lf
+
+# Binaries — never touch.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+
+# Generated code — collapse in diffs and exclude from GitHub language stats.
+api/gen/**           linguist-generated=true
+*.pb.go              linguist-generated=true
+go.sum               -diff

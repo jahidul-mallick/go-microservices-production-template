@@ -1,0 +1,45 @@
+# =============================================================================
+# values-dev.yaml — development environment overrides.
+#
+# Apply AFTER values-<service>.yaml:
+#   helm upgrade --install user deploy/helm/platform-service \
+#     -f values-user.yaml -f values-dev.yaml -n platform
+#
+# Philosophy for dev:
+#   - Single replica (no HA overhead, faster feedback loop).
+#   - HPA disabled (unnecessary noise in a small dev cluster).
+#   - PDB disabled (drain nodes freely for maintenance).
+#   - Debug logging, high trace sampling.
+#   - AUTO_MIGRATE enabled for user-service (saves running manual migrations).
+#   - Relaxed resource limits (dev clusters are often shared/undersized).
+# =============================================================================
+
+replicaCount: 1
+
+env:
+  ENVIRONMENT: "development"
+  LOG_LEVEL: "debug"
+  LOG_FORMAT: "json"
+  OTEL_TRACES_SAMPLER_RATIO: "1.0"    # capture every trace in dev
+  AUTO_MIGRATE: "true"                 # auto-migrate on startup (dev only!)
+  AUTH_ENABLED: "false"               # disable auth for local testing
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+hpa:
+  enabled: false
+
+pdb:
+  enabled: false
+
+serviceMonitor:
+  enabled: false    # dev clusters often don't have Prometheus Operator
+
+networkPolicy:
+  enabled: false    # simplifies local debugging; re-enable before staging

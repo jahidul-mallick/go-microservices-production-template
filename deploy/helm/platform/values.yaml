@@ -1,0 +1,230 @@
+# =============================================================================
+# values.yaml — Umbrella chart values.
+#
+# Each top-level key corresponds to a dependency alias from Chart.yaml.
+# Values here are merged with the sub-chart's own values.yaml.
+# Override per-environment by passing -f values-<env>.yaml.
+#
+# IMPORTANT: secrets must NOT be set here.  Inject via --set or a secrets
+# management pipeline (External Secrets Operator / helm-secrets).
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# user-service
+# ---------------------------------------------------------------------------
+user:
+  image:
+    repository: ghcr.io/jahidul-mallick/user
+    tag: "0.1.0"
+  service:
+    name: user
+  ports:
+    httpEnabled: true
+    http: 8080
+    grpcEnabled: true
+    grpc: 9090
+    admin: 9091
+  replicaCount: 2
+  env:
+    SERVICE_NAME: "user-service"
+    ENVIRONMENT: "production"
+    HTTP_PORT: "8080"
+    GRPC_PORT: "9090"
+    ADMIN_PORT: "9091"
+    LOG_LEVEL: "info"
+    LOG_FORMAT: "json"
+    AUTO_MIGRATE: "false"
+    REDIS_ADDR: "redis-master.platform.svc.cluster.local:6379"
+    KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+    KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+    KAFKA_CONSUMER_GROUP: "user-service"
+    OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+    OTEL_TRACES_SAMPLER_RATIO: "0.05"
+    AUTH_ENABLED: "true"
+    JWT_ISSUER: "https://auth.platform.example"
+    JWT_AUDIENCE: "platform"
+    RATE_LIMIT_RPS: "200"
+    RATE_LIMIT_BURST: "400"
+  secretEnv:
+    POSTGRES_DSN: "CHANGE_ME"
+    REDIS_PASSWORD: "CHANGE_ME"
+    JWT_SIGNING_KEY: "CHANGE_ME"
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  ingress:
+    enabled: false
+
+# ---------------------------------------------------------------------------
+# api-gateway
+# ---------------------------------------------------------------------------
+gateway:
+  image:
+    repository: ghcr.io/jahidul-mallick/gateway
+    tag: "0.1.0"
+  service:
+    name: gateway
+  ports:
+    httpEnabled: true
+    http: 8000
+    grpcEnabled: false
+    admin: 9091
+  replicaCount: 2
+  env:
+    SERVICE_NAME: "api-gateway"
+    ENVIRONMENT: "production"
+    HTTP_PORT: "8000"
+    ADMIN_PORT: "9091"
+    LOG_LEVEL: "info"
+    LOG_FORMAT: "json"
+    USER_SERVICE_URL: "http://user-service.platform.svc.cluster.local:8080"
+    AUTH_ENABLED: "true"
+    JWT_ISSUER: "https://auth.platform.example"
+    JWT_AUDIENCE: "platform"
+    RATE_LIMIT_RPS: "500"
+    RATE_LIMIT_BURST: "1000"
+    OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+    OTEL_TRACES_SAMPLER_RATIO: "0.05"
+    KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+    KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  secretEnv:
+    REDIS_PASSWORD: "CHANGE_ME"
+    JWT_SIGNING_KEY: "CHANGE_ME"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 65
+    targetMemoryUtilizationPercentage: 75
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: api.platform.example
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: platform-gateway-tls
+        hosts:
+          - api.platform.example
+
+# ---------------------------------------------------------------------------
+# notification-service
+# ---------------------------------------------------------------------------
+notification:
+  image:
+    repository: ghcr.io/jahidul-mallick/notification
+    tag: "0.1.0"
+  service:
+    name: notification
+  ports:
+    httpEnabled: false
+    grpcEnabled: false
+    admin: 9091
+  replicaCount: 2
+  env:
+    SERVICE_NAME: "notification-service"
+    ENVIRONMENT: "production"
+    ADMIN_PORT: "9091"
+    LOG_LEVEL: "info"
+    LOG_FORMAT: "json"
+    KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+    KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+    KAFKA_CONSUMER_GROUP: "notification-service"
+    OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+    OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  secretEnv:
+    JWT_SIGNING_KEY: "CHANGE_ME"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  ingress:
+    enabled: false
+  extraVolumes:
+    - name: tmp
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: tmp
+      mountPath: /tmp
+
+# ---------------------------------------------------------------------------
+# audit-service
+# ---------------------------------------------------------------------------
+audit:
+  image:
+    repository: ghcr.io/jahidul-mallick/audit
+    tag: "0.1.0"
+  service:
+    name: audit
+  ports:
+    httpEnabled: false
+    grpcEnabled: false
+    admin: 9091
+  replicaCount: 2
+  env:
+    SERVICE_NAME: "audit-service"
+    ENVIRONMENT: "production"
+    ADMIN_PORT: "9091"
+    LOG_LEVEL: "info"
+    LOG_FORMAT: "json"
+    KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+    KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+    KAFKA_CONSUMER_GROUP: "audit-service"
+    OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+    OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  secretEnv:
+    POSTGRES_DSN: "CHANGE_ME"
+    JWT_SIGNING_KEY: "CHANGE_ME"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  ingress:
+    enabled: false
+  extraVolumes:
+    - name: tmp
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: tmp
+      mountPath: /tmp

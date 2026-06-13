@@ -1,0 +1,49 @@
+# peer-authentication.yaml — mTLS enforcement via PeerAuthentication.
+#
+# STRICT mTLS means Envoy sidecars ONLY accept mTLS-encrypted connections.
+# Any plaintext connection is rejected at the sidecar layer — even from within
+# the cluster.  This provides:
+#   - Automatic encryption of all inter-service traffic (no app code change).
+#   - Mutual identity verification (both client and server prove identity via
+#     SPIFFE/X.509 certificates issued by Istio CA / istiod).
+#   - Protection against lateral movement if a pod is compromised.
+#
+# We layer two PeerAuthentications:
+#   1. Mesh-wide STRICT in istio-system (applies to all namespaces unless
+#      overridden by a namespace-level policy).
+#   2. Namespace-level STRICT in platform (explicit intent; survives mesh-wide
+#      policy changes or accidental PERMISSIVE mode sets).
+---
+# ── Mesh-wide STRICT mTLS ─────────────────────────────────────────────────────
+# Applies to every namespace in the mesh that does not have a namespace-level
+# PeerAuthentication overriding it.  Setting this mesh-wide forces a "secure by
+# default" posture.
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: mesh-wide-strict-mtls
+  namespace: istio-system   # must be in istio-system for mesh-wide effect
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # No selector = applies to ALL pods in ALL namespaces.
+  mtls:
+    mode: STRICT
+---
+# ── Namespace-level STRICT mTLS (platform namespace) ─────────────────────────
+# Redundant with the mesh-wide policy above but explicit: documents that the
+# platform namespace intentionally uses STRICT mode.  Also makes it easy to
+# audit which namespace has which mode with `kubectl get pa -A`.
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: platform-strict-mtls
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # No selector = namespace-wide.
+  mtls:
+    mode: STRICT

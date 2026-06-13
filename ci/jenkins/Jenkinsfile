@@ -1,0 +1,392 @@
+// =============================================================================
+// Jenkinsfile — Declarative pipeline for go-microservices-production-template
+//
+// Mirrors the GitHub Actions CI/CD flow:
+//   Checkout → Lint → Unit Tests → Integration Tests → Security Scan
+//   → Build → Docker Build → [main/tag] Docker Push → [tag] Deploy
+//
+// Agent strategy: docker agents for each stage so tools are isolated.
+// Replace the docker images with your internal registries as needed.
+// For Kubernetes-based Jenkins (recommended for production), uncomment the
+// `agent { kubernetes }` blocks and remove the docker agent blocks.
+// =============================================================================
+
+pipeline {
+
+  // ─── Global agent ─────────────────────────────────────────────────────────
+  // Run on any node that has Docker available. Each stage may override.
+  agent { label 'docker' }
+
+  // ─── Pipeline options ─────────────────────────────────────────────────────
+  options {
+    timeout(time: 60, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+    ansiColor('xterm')
+    disableConcurrentBuilds(abortPrevious: true)
+    timestamps()
+  }
+
+  // ─── Tool versions (single source of truth) ───────────────────────────────
+  environment {
+    GO_VERSION         = '1.25'
+    GOLANGCI_LINT_VER  = 'v2'
+    BUF_VERSION        = '1.50.0'
+    TRIVY_VERSION      = '0.57.0'
+    COSIGN_VERSION     = '2.4.1'
+    SYFT_VERSION       = '1.19.0'
+
+    // Registry / image settings.
+    REGISTRY           = 'ghcr.io/jahidul-mallick'
+    MODULE             = 'github.com/jahidul-mallick/go-microservices-production-template'
+    SERVICES           = 'user gateway notification audit'
+
+    // Computed from git at runtime (see Checkout stage).
+    GIT_SHA_SHORT      = ''
+    IMAGE_TAG          = ''
+
+    // Credentials (configured in Jenkins Credentials store).
+    // GHCR_CREDENTIALS: username+password credentials for ghcr.io
+    // KUBE_CONFIG     : secret file with kubeconfig for target cluster
+    // SLACK_WEBHOOK   : secret text for Slack notifications
+    GHCR_CREDENTIALS   = credentials('ghcr-credentials')
+    KUBE_CONFIG        = credentials('kubeconfig-production')
+  }
+
+  stages {
+
+    // ─── 1. Checkout ─────────────────────────────────────────────────────────
+    stage('Checkout') {
+      steps {
+        checkout scm
+        script {
+          env.GIT_SHA_SHORT = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+          env.GIT_TAG       = sh(script: 'git tag --points-at HEAD | head -1', returnStdout: true).trim()
+          env.BUILD_DATE    = sh(script: 'date -u +%Y-%m-%dT%H:%M:%SZ', returnStdout: true).trim()
+          // Use the git tag if present; otherwise use branch+sha.
+          env.IMAGE_TAG     = env.GIT_TAG ?: "${env.BRANCH_NAME}-${env.GIT_SHA_SHORT}"
+          env.IS_RELEASE    = env.GIT_TAG?.startsWith('v') ? 'true' : 'false'
+          echo "Building ${env.IMAGE_TAG} (release=${env.IS_RELEASE})"
+        }
+      }
+    }
+
+    // ─── 2. Lint ─────────────────────────────────────────────────────────────
+    stage('Lint') {
+      agent {
+        docker {
+          image "golangci/golangci-lint:${GOLANGCI_LINT_VER}-alpine"
+          reuseNode true
+          args '-u root --mount type=volume,src=go-mod-cache,dst=/go/pkg/mod'
+        }
+      }
+      steps {
+        sh 'golangci-lint run --timeout 5m ./...'
+        sh 'go vet ./...'
+      }
+      post {
+        failure { echo 'Lint failed — fix issues reported above before merging.' }
+      }
+    }
+
+    // ─── 3. Proto lint & freshness ───────────────────────────────────────────
+    stage('Proto') {
+      agent {
+        docker {
+          // Use the official buf image; Go plugins are installed on top.
+          image "bufbuild/buf:${BUF_VERSION}"
+          reuseNode true
+          args '-u root --entrypoint="" --mount type=volume,src=go-mod-cache,dst=/go/pkg/mod'
+        }
+      }
+      steps {
+        sh 'cd api && buf lint'
+        // Note: buf breaking and buf generate require the Go plugin binaries;
+        // run them in the Go stage below if the buf image lacks Go.
+      }
+    }
+
+    // ─── 4. Unit Tests ───────────────────────────────────────────────────────
+    stage('Unit Tests') {
+      agent {
+        docker {
+          image "golang:${GO_VERSION}-alpine"
+          reuseNode true
+          args '--mount type=volume,src=go-mod-cache,dst=/go/pkg/mod --mount type=volume,src=go-build-cache,dst=/root/.cache/go-build'
+        }
+      }
+      steps {
+        sh '''
+          go test \
+            -race \
+            -covermode=atomic \
+            -coverprofile=coverage.out \
+            -short \
+            ./...
+        '''
+        sh 'go tool cover -html=coverage.out -o coverage.html'
+
+        // Publish HTML coverage report as a Jenkins build artifact.
+        publishHTML(target: [
+          allowMissing         : false,
+          alwaysLinkToLastBuild: true,
+          keepAll              : true,
+          reportDir            : '.',
+          reportFiles          : 'coverage.html',
+          reportName           : 'Go Coverage Report',
+        ])
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'coverage.out,coverage.html', fingerprint: true
+        }
+      }
+    }
+
+    // ─── 5. Integration Tests ────────────────────────────────────────────────
+    // Uses Docker Compose to spin up Postgres + Redis, then tears them down.
+    // Kafka tests use testcontainers-go and start their own containers.
+    stage('Integration Tests') {
+      when {
+        // Run on main and on release tags; skip on feature branches by default.
+        // Adjust the condition to match your branching model.
+        anyOf {
+          branch 'main'
+          expression { env.IS_RELEASE == 'true' }
+          // Uncomment to also run on PRs (slower):
+          // changeRequest()
+        }
+      }
+      steps {
+        // Start service containers.
+        sh '''
+          docker compose \
+            -f deploy/docker/docker-compose.yml \
+            up -d postgres redis
+        '''
+        // Wait for Postgres to be healthy.
+        sh '''
+          until docker compose -f deploy/docker/docker-compose.yml \
+                exec -T postgres pg_isready -U testuser; do
+            echo "Waiting for postgres…"; sleep 2;
+          done
+        '''
+
+        withEnv([
+          'POSTGRES_TEST_DSN=postgres://testuser:testpass@localhost:5432/testdb?sslmode=disable',
+          'REDIS_TEST_ADDR=localhost:6379',
+        ]) {
+          sh '''
+            docker run --rm \
+              --network host \
+              -e POSTGRES_TEST_DSN \
+              -e REDIS_TEST_ADDR \
+              -v "$(pwd)":/workspace -w /workspace \
+              --mount type=volume,src=go-mod-cache,dst=/go/pkg/mod \
+              golang:${GO_VERSION}-alpine \
+              go test -race -tags=integration -count=1 -timeout=10m ./...
+          '''
+        }
+      }
+      post {
+        always {
+          // Always tear down service containers.
+          sh 'docker compose -f deploy/docker/docker-compose.yml down -v || true'
+        }
+      }
+    }
+
+    // ─── 6. Security Scan ────────────────────────────────────────────────────
+    stage('Security Scan') {
+      parallel {
+
+        stage('govulncheck') {
+          agent {
+            docker {
+              image "golang:${GO_VERSION}-alpine"
+              reuseNode true
+              args '--mount type=volume,src=go-mod-cache,dst=/go/pkg/mod'
+            }
+          }
+          steps {
+            sh 'go install golang.org/x/vuln/cmd/govulncheck@latest'
+            sh 'govulncheck ./...'
+          }
+        }
+
+        stage('Trivy FS Scan') {
+          steps {
+            // Pull Trivy and scan the workspace filesystem.
+            sh """
+              docker run --rm \
+                -v "\$(pwd)":/workspace \
+                -v /tmp/trivy-cache:/root/.cache \
+                aquasec/trivy:${TRIVY_VERSION} \
+                  fs \
+                  --scanners vuln,secret,misconfig \
+                  --severity HIGH,CRITICAL \
+                  --ignore-unfixed \
+                  --exit-code 0 \
+                  /workspace
+            """
+          }
+        }
+
+      } // parallel
+    }
+
+    // ─── 7. Docker Build ─────────────────────────────────────────────────────
+    // Build all 4 service images. On non-release branches: no push.
+    stage('Docker Build') {
+      steps {
+        script {
+          def services = env.SERVICES.split(' ')
+          for (svc in services) {
+            echo "Building image for service: ${svc}"
+            sh """
+              docker build \
+                -f deploy/docker/Dockerfile \
+                --build-arg SERVICE=${svc} \
+                --build-arg VERSION=${env.IMAGE_TAG} \
+                --build-arg COMMIT=${env.GIT_SHA_SHORT} \
+                --build-arg BUILD_DATE=${env.BUILD_DATE} \
+                -t ${env.REGISTRY}/${svc}:${env.IMAGE_TAG} \
+                -t ${env.REGISTRY}/${svc}:${env.GIT_SHA_SHORT} \
+                --cache-from ${env.REGISTRY}/${svc}:latest \
+                .
+            """
+          }
+        }
+      }
+    }
+
+    // ─── 8. Docker Push ──────────────────────────────────────────────────────
+    // Push images only from main or on a release tag.
+    stage('Docker Push') {
+      when {
+        anyOf {
+          branch 'main'
+          expression { env.IS_RELEASE == 'true' }
+        }
+      }
+      steps {
+        script {
+          // Authenticate to GHCR.
+          sh "echo '${env.GHCR_CREDENTIALS_PSW}' | docker login ghcr.io -u '${env.GHCR_CREDENTIALS_USR}' --password-stdin"
+
+          def services = env.SERVICES.split(' ')
+          for (svc in services) {
+            sh "docker push ${env.REGISTRY}/${svc}:${env.IMAGE_TAG}"
+            sh "docker push ${env.REGISTRY}/${svc}:${env.GIT_SHA_SHORT}"
+
+            if (env.IS_RELEASE == 'true') {
+              sh "docker tag ${env.REGISTRY}/${svc}:${env.IMAGE_TAG} ${env.REGISTRY}/${svc}:latest"
+              sh "docker push ${env.REGISTRY}/${svc}:latest"
+
+              // Generate SBOM with syft and archive it.
+              sh """
+                docker run --rm \
+                  -v /var/run/docker.sock:/var/run/docker.sock \
+                  anchore/syft:v${SYFT_VERSION} \
+                  ${env.REGISTRY}/${svc}:${env.IMAGE_TAG} \
+                  -o cyclonedx-json \
+                  > sbom-${svc}.cdx.json
+              """
+              archiveArtifacts artifacts: "sbom-${svc}.cdx.json", fingerprint: true
+
+              // Sign with cosign keyless (requires OIDC-capable runner or service account).
+              // Uncomment and configure COSIGN_EXPERIMENTAL for keyless:
+              // sh """
+              //   docker run --rm \
+              //     -e COSIGN_EXPERIMENTAL=1 \
+              //     gcr.io/projectsigstore/cosign:v${COSIGN_VERSION} \
+              //     sign ${env.REGISTRY}/${svc}:${env.IMAGE_TAG}
+              // """
+            }
+          }
+        }
+      }
+      post {
+        always {
+          sh 'docker logout ghcr.io || true'
+        }
+      }
+    }
+
+    // ─── 9. Deploy ───────────────────────────────────────────────────────────
+    // Helm-based deployment, gated by a manual approval step for production.
+    // Requires: helm, kubectl, and a valid kubeconfig (KUBE_CONFIG credential).
+    stage('Deploy') {
+      when {
+        anyOf {
+          branch 'main'
+          expression { env.IS_RELEASE == 'true' }
+        }
+      }
+      steps {
+        script {
+          def targetEnv  = env.IS_RELEASE == 'true' ? 'production' : 'staging'
+          def helmChart  = "deploy/helm/go-microservices"  // adjust to your chart path
+          def helmValues = "deploy/helm/values-${targetEnv}.yaml"
+
+          // ── Manual approval gate for production ──────────────────────────
+          if (env.IS_RELEASE == 'true') {
+            input message: "Deploy ${env.IMAGE_TAG} to PRODUCTION?",
+                  ok: 'Deploy',
+                  submitterParameter: 'APPROVER'
+            echo "Deployment approved by: ${env.APPROVER}"
+          }
+
+          // Write kubeconfig to a temp file.
+          writeFile file: '.kube-config', text: env.KUBE_CONFIG
+
+          // Deploy each service via Helm.
+          def services = env.SERVICES.split(' ')
+          for (svc in services) {
+            sh """
+              KUBECONFIG=.kube-config helm upgrade --install \
+                ${svc} ${helmChart} \
+                --namespace go-microservices \
+                --create-namespace \
+                --values ${helmValues} \
+                --set image.repository=${env.REGISTRY}/${svc} \
+                --set image.tag=${env.IMAGE_TAG} \
+                --set podAnnotations."deploy\\.timestamp"="\$(date -u +%s)" \
+                --atomic \
+                --timeout 5m \
+                --wait
+            """
+          }
+
+          sh 'rm -f .kube-config'
+        }
+      }
+    }
+
+  } // stages
+
+  // ─── Post-build notifications ────────────────────────────────────────────
+  post {
+    always {
+      // Clean workspace to avoid disk bloat on shared agents.
+      cleanWs()
+    }
+    success {
+      echo "Pipeline succeeded for ${env.IMAGE_TAG}."
+      // Slack notification placeholder — replace with your actual step:
+      // slackSend(channel: '#deployments', color: 'good',
+      //           message: ":white_check_mark: *${env.JOB_NAME}* `${env.IMAGE_TAG}` succeeded.")
+    }
+    failure {
+      echo "Pipeline FAILED for ${env.IMAGE_TAG}."
+      // slackSend(channel: '#deployments', color: 'danger',
+      //           message: ":x: *${env.JOB_NAME}* `${env.IMAGE_TAG}` FAILED — <${env.BUILD_URL}|view>.")
+      // emailext subject: "FAILED: ${env.JOB_NAME} ${env.IMAGE_TAG}",
+      //          body: "Build log: ${env.BUILD_URL}console",
+      //          to: 'team@example.com'
+    }
+    unstable {
+      echo "Pipeline is unstable (test failures or warnings)."
+    }
+  }
+
+} // pipeline

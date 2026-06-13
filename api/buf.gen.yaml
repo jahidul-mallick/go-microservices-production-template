@@ -1,0 +1,19 @@
+# buf v2 code-gen config. Run from ./api via `make proto`.
+# Managed mode injects go_package automatically from the prefix below, so the
+# .proto files stay free of language-specific options.
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/jahidul-mallick/go-microservices-production-template/api/gen/go
+plugins:
+  - local: protoc-gen-go
+    out: gen/go
+    opt:
+      - paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: gen/go
+    opt:
+      - paths=source_relative
+      - require_unimplemented_servers=true

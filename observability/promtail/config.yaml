@@ -1,0 +1,146 @@
+# =============================================================================
+# Promtail — Docker service-discovery + JSON log parsing
+# Image: grafana/promtail:3.3.2
+#
+# ALTERNATIVE: Instead of promtail, you can use the Loki Docker log driver
+# which ships logs directly from Docker without a sidecar process:
+#
+#   docker plugin install grafana/loki-docker-driver:latest \
+#     --alias loki --grant-all-permissions
+#
+# Then add to each service in docker-compose.yml:
+#   logging:
+#     driver: loki
+#     options:
+#       loki-url: "http://localhost:3100/loki/api/v1/push"
+#       loki-external-labels: "service={{.Name}},env=development"
+#
+# The Docker driver pushes raw log lines; you still need pipeline_stages
+# to parse the JSON if you want structured label extraction.
+# The promtail approach is more flexible for complex pipelines and is used here.
+# =============================================================================
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0   # disabled; not needed for push-only mode
+  log_level: warn
+
+positions:
+  # Tracks how far promtail has read each log stream (survives restarts)
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+    # Batch settings (tune for throughput vs latency)
+    batchwait:  1s
+    batchsize:  1048576   # 1 MiB
+    # Backoff when Loki is unavailable
+    backoff_config:
+      min_period:  500ms
+      max_period:  5m
+      max_retries: 10
+
+scrape_configs:
+
+  # ---------------------------------------------------------------------------
+  # Docker container discovery
+  #
+  # Discovers all running containers via /var/run/docker.sock.
+  # Labels extracted from Docker metadata:
+  #   __meta_docker_container_name  → service (stripped of leading /)
+  #   __meta_docker_container_log_stream → stream (stdout/stderr)
+  #
+  # CARDINALITY NOTE:
+  #   We label by: service, env, stream.
+  #   We do NOT label by: trace_id, span_id, request_id, user_id.
+  #   High-cardinality fields remain as structured log fields only,
+  #   queryable via LogQL's | json and line_format or | label_format.
+  # ---------------------------------------------------------------------------
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        # Optionally filter to the compose project only:
+        filters:
+          - name: label
+            values: ["com.docker.compose.project=platform"]
+
+    relabel_configs:
+      # Service name: strip the leading "/" from the container name
+      - source_labels: [__meta_docker_container_name]
+        regex: '/?(.+)'
+        target_label: service
+        replacement: '$1'
+
+      # Keep only stdout/stderr (discard internal promtail metadata lines)
+      - source_labels: [__meta_docker_container_log_stream]
+        target_label: stream
+
+      # Propagate the compose service label (cleaner than container name)
+      - source_labels: [__meta_docker_container_label_com_docker_compose_service]
+        target_label: service
+        regex: '(.+)'        # only replace if the label exists
+
+      # Hard-code the environment label (matches ENVIRONMENT env var in compose)
+      - target_label: env
+        replacement:  development
+
+      # Drop containers that have opted out of log collection
+      # (add label log_collect=false to a container to silence it)
+      - source_labels: [__meta_docker_container_label_log_collect]
+        regex: 'false'
+        action: drop
+
+    pipeline_stages:
+      # ----- 1. Parse JSON log line -------------------------------------------
+      # The Go services emit slog JSON to stdout. Fields:
+      #   ts, level, msg, service, version, env, trace_id, span_id, request_id
+      # audit service also adds: log_type=audit
+      - json:
+          expressions:
+            level:      level
+            service_f:  service       # "service" from JSON body
+            env_f:      env
+            # trace_id and span_id are NOT promoted to labels —
+            # they are preserved as log-line fields for LogQL JSON parsing
+            # and Loki → Jaeger trace correlation via derivedFields.
+            trace_id:   trace_id
+            log_type:   log_type      # only present on audit logs
+
+      # ----- 2. Normalise level to lowercase ----------------------------------
+      - template:
+          source: level
+          template: '{{ ToLower .Value }}'
+
+      # ----- 3. Promote structured fields to Loki labels ----------------------
+      #   Only low-cardinality fields become labels.
+      - labels:
+          level:    ""   # info / warn / error / debug
+          # service is already set via relabel from Docker metadata;
+          # override with the value from the JSON body if present (more accurate)
+          # Uncomment the next line only if you trust the app-emitted "service" field:
+          # service_f: service
+          log_type: ""   # present only on audit logs; safe cardinality
+
+      # ----- 4. Set timestamp from the JSON "ts" field ------------------------
+      - timestamp:
+          source: ts
+          format: RFC3339Nano
+          fallback_formats:
+            - RFC3339
+            - UnixFloat    # slog default: unix epoch float seconds
+
+      # ----- 5. Drop debug logs in production ---------------------------------
+      # Uncomment this stage to suppress noisy debug lines:
+      # - match:
+      #     selector: '{level="debug"}'
+      #     action: drop
+
+      # ----- 6. Structured metadata (Loki 3.x) --------------------------------
+      # Loki 3.x supports "structured metadata" — per-line key-value pairs that
+      # are NOT labels (no cardinality cost) but ARE filterable with |=.
+      # The trace_id and span_id are ideal candidates.
+      # Requires Loki >= 3.0 with structured_metadata enabled (default in 3.x).
+      - structured_metadata:
+          trace_id: trace_id
+          span_id:  ""      # add span_id extraction above if needed

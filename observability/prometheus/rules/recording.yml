@@ -1,0 +1,168 @@
+# =============================================================================
+# Recording rules — SLI pre-computation
+#
+# Convention:
+#   <aggregation>:<metric>:<window>   (Prometheus community standard)
+#
+# These rules materialize expensive range-query computations so that dashboards
+# and alert expressions are cheap even under high cardinality.
+#
+# Naming:
+#   job:http_request_rate:rate5m         — per-job total request rate
+#   job:http_error_ratio:rate5m          — fraction of 5xx responses
+#   job:http_latency_p50:rate5m          — 50th percentile (median)
+#   job:http_latency_p95:rate5m          — 95th percentile
+#   job:http_latency_p99:rate5m          — 99th percentile (SLO driver)
+# =============================================================================
+
+groups:
+
+  # ---------------------------------------------------------------------------
+  # HTTP SLIs — computed from app-emitted histograms/counters
+  # ---------------------------------------------------------------------------
+  - name: http_sli_rates
+    interval: 30s     # evaluate every 30 s; still aligned with 15 s scrape
+    rules:
+
+      # Total request rate per job (service) — used for traffic SLI
+      - record: job:http_request_rate:rate5m
+        expr: |
+          sum by (job, service) (
+            rate(http_server_requests_total[5m])
+          )
+
+      # 5xx error rate per job — numerator for error-budget burn
+      - record: job:http_error_rate:rate5m
+        expr: |
+          sum by (job, service) (
+            rate(http_server_requests_total{status=~"5.."}[5m])
+          )
+
+      # Error ratio  (0..1) — 5xx / total; 0 when total == 0
+      - record: job:http_error_ratio:rate5m
+        expr: |
+          job:http_error_rate:rate5m
+          /
+          on (job, service) group_left ()
+          (job:http_request_rate:rate5m > 0)
+
+      # Successful request rate — denominator for availability SLO
+      - record: job:http_good_request_rate:rate5m
+        expr: |
+          sum by (job, service) (
+            rate(http_server_requests_total{status!~"5.."}[5m])
+          )
+
+  # ---------------------------------------------------------------------------
+  # HTTP latency quantiles via histogram_quantile
+  # We use 5-minute windows; widen to 30m for dashboards if desired.
+  # ---------------------------------------------------------------------------
+  - name: http_sli_latency
+    interval: 30s
+    rules:
+
+      # Aggregate histogram buckets per job (collapse route/method)
+      - record: job:http_request_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (job, service, le) (
+            rate(http_server_request_duration_seconds_bucket[5m])
+          )
+
+      - record: job:http_latency_p50:rate5m
+        expr: |
+          histogram_quantile(0.50, job:http_request_duration_seconds_bucket:rate5m)
+
+      - record: job:http_latency_p95:rate5m
+        expr: |
+          histogram_quantile(0.95, job:http_request_duration_seconds_bucket:rate5m)
+
+      - record: job:http_latency_p99:rate5m
+        expr: |
+          histogram_quantile(0.99, job:http_request_duration_seconds_bucket:rate5m)
+
+  # ---------------------------------------------------------------------------
+  # gRPC SLIs
+  # ---------------------------------------------------------------------------
+  - name: grpc_sli_rates
+    interval: 30s
+    rules:
+
+      - record: job:grpc_request_rate:rate5m
+        expr: |
+          sum by (job, service) (
+            rate(grpc_server_handled_total[5m])
+          )
+
+      - record: job:grpc_error_rate:rate5m
+        expr: |
+          sum by (job, service) (
+            rate(grpc_server_handled_total{code!="OK"}[5m])
+          )
+
+      - record: job:grpc_error_ratio:rate5m
+        expr: |
+          job:grpc_error_rate:rate5m
+          /
+          on (job, service) group_left ()
+          (job:grpc_request_rate:rate5m > 0)
+
+      - record: job:grpc_latency_bucket:rate5m
+        expr: |
+          sum by (job, service, le) (
+            rate(grpc_server_handling_seconds_bucket[5m])
+          )
+
+      - record: job:grpc_latency_p99:rate5m
+        expr: |
+          histogram_quantile(0.99, job:grpc_latency_bucket:rate5m)
+
+  # ---------------------------------------------------------------------------
+  # SLO burn-rate windows — materialise the burn-rate denominators
+  # These are used by the multi-window burn-rate alerts in alerts.yml.
+  #
+  # Formula: burn_rate = error_ratio / (1 - SLO_target)
+  #          where SLO_target = 0.999  =>  error_budget_fraction = 0.001
+  # ---------------------------------------------------------------------------
+  - name: slo_burn_rate_windows
+    interval: 30s
+    rules:
+
+      # Error ratio over short windows (burn-rate numerators)
+      - record: job:http_error_ratio:rate1h
+        expr: |
+          sum by (job, service) (rate(http_server_requests_total{status=~"5.."}[1h]))
+          /
+          sum by (job, service) (rate(http_server_requests_total[1h]) > 0)
+
+      - record: job:http_error_ratio:rate6h
+        expr: |
+          sum by (job, service) (rate(http_server_requests_total{status=~"5.."}[6h]))
+          /
+          sum by (job, service) (rate(http_server_requests_total[6h]) > 0)
+
+      - record: job:http_error_ratio:rate30m
+        expr: |
+          sum by (job, service) (rate(http_server_requests_total{status=~"5.."}[30m]))
+          /
+          sum by (job, service) (rate(http_server_requests_total[30m]) > 0)
+
+  # ---------------------------------------------------------------------------
+  # Outbox SLIs (user-service only)
+  # ---------------------------------------------------------------------------
+  - name: outbox_sli
+    interval: 30s
+    rules:
+
+      - record: job:outbox_publish_rate:rate5m
+        expr: |
+          rate(user_outbox_events_published_total[5m])
+
+      - record: job:outbox_error_rate:rate5m
+        expr: |
+          rate(user_outbox_publish_errors_total[5m])
+
+      - record: job:outbox_error_ratio:rate5m
+        expr: |
+          job:outbox_error_rate:rate5m
+          /
+          (job:outbox_publish_rate:rate5m + job:outbox_error_rate:rate5m)

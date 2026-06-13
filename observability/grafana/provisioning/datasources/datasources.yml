@@ -1,0 +1,88 @@
+# =============================================================================
+# Grafana datasource provisioning
+# Loaded automatically on startup; changes require a Grafana restart or
+# the "Reload provisioning" admin endpoint.
+#
+# UIDs are fixed strings so dashboards can reference them deterministically.
+# =============================================================================
+
+apiVersion: 1
+
+datasources:
+
+  # ---------------------------------------------------------------------------
+  # 1. Prometheus — default datasource for metrics
+  # ---------------------------------------------------------------------------
+  - name:      Prometheus
+    uid:       prometheus-uid         # referenced in dashboard JSON as DS_PROMETHEUS
+    type:      prometheus
+    access:    proxy
+    url:       http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval:        "15s"      # matches global.scrape_interval
+      httpMethod:          POST       # POST supports longer queries
+      exemplarTraceIdDestinations:
+        # Wire Prometheus exemplars → Jaeger trace lookup
+        - name:            trace_id
+          datasourceUid:   jaeger-uid
+
+  # ---------------------------------------------------------------------------
+  # 2. Loki — log aggregation
+  # ---------------------------------------------------------------------------
+  - name:   Loki
+    uid:    loki-uid                  # referenced in dashboard JSON as DS_LOKI
+    type:   loki
+    access: proxy
+    url:    http://loki:3100
+    jsonData:
+      maxLines: 1000
+      # Derived fields: extract trace_id from log lines and link to Jaeger.
+      # Matches the JSON field "trace_id" present in every slog line.
+      # The regex matches both hex trace IDs (W3C format: 32 hex chars)
+      # and shorter IDs if the app emits them.
+      derivedFields:
+        - name:            TraceID
+          matcherType:     label
+          matcherExpression: "trace_id"
+          # Alternatively, use a regex on the log line:
+          # matcherType:   regex
+          # matcherExpression: '"trace_id":"([a-f0-9]{32})"'
+          url:             "$${__value.raw}"    # placeholder replaced below
+          datasourceUid:   jaeger-uid
+          urlDisplayLabel: "View trace in Jaeger"
+
+  # ---------------------------------------------------------------------------
+  # 3. Jaeger — distributed tracing
+  # ---------------------------------------------------------------------------
+  - name:   Jaeger
+    uid:    jaeger-uid                # referenced in dashboard JSON as DS_JAEGER
+    type:   jaeger
+    access: proxy
+    url:    http://jaeger:16686
+    jsonData:
+      # Trace-to-logs correlation: clicking a span opens the matching Loki logs
+      tracesToLogsV2:
+        datasourceUid:  loki-uid
+        spanStartTimeShift: "-1m"
+        spanEndTimeShift:   "+1m"
+        # Filter Loki by service name and trace_id labels/fields
+        filterByTraceID:   true
+        filterBySpanID:    false
+        customQuery:       true
+        query: >
+          {service="${__span.tags["service.name"]}"}
+          | json
+          | trace_id="${__trace.traceId}"
+      # Trace-to-metrics (Prometheus) — links from a trace to RED metrics
+      tracesToMetrics:
+        datasourceUid: prometheus-uid
+        spanStartTimeShift: "-1m"
+        spanEndTimeShift:   "+1m"
+        queries:
+          - name:  "Request rate"
+            query: >
+              sum(rate(http_server_requests_total{service="${__span.tags["service.name"]}"}[5m]))
+          - name:  "Error rate"
+            query: >
+              sum(rate(http_server_requests_total{service="${__span.tags["service.name"]}",status=~"5.."}[5m]))

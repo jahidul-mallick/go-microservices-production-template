@@ -1,0 +1,82 @@
+# =============================================================================
+# labeler.yml — Path-based PR label rules for actions/labeler@v5
+#
+# Each key is a label name; the value is a list of glob patterns.
+# A PR is labeled if ANY changed file matches ANY pattern under that label.
+# =============================================================================
+
+# ── Service labels ────────────────────────────────────────────────────────────
+"service/user":
+  - changed-files:
+    - any-glob-to-any-file:
+      - services/user/**
+
+"service/gateway":
+  - changed-files:
+    - any-glob-to-any-file:
+      - services/gateway/**
+
+"service/notification":
+  - changed-files:
+    - any-glob-to-any-file:
+      - services/notification/**
+
+"service/audit":
+  - changed-files:
+    - any-glob-to-any-file:
+      - services/audit/**
+
+# ── Layer labels ─────────────────────────────────────────────────────────────
+"area/api":
+  - changed-files:
+    - any-glob-to-any-file:
+      - api/**
+
+"area/pkg":
+  - changed-files:
+    - any-glob-to-any-file:
+      - pkg/**
+
+"area/deploy":
+  - changed-files:
+    - any-glob-to-any-file:
+      - deploy/**
+
+"area/ci":
+  - changed-files:
+    - any-glob-to-any-file:
+      - .github/**
+      - ci/**
+      - Makefile
+
+# ── Type labels ──────────────────────────────────────────────────────────────
+"type/test":
+  - changed-files:
+    - any-glob-to-any-file:
+      - "**/*_test.go"
+      - test/**
+
+"type/docs":
+  - changed-files:
+    - any-glob-to-any-file:
+      - "**/*.md"
+      - docs/**
+
+"type/proto":
+  - changed-files:
+    - any-glob-to-any-file:
+      - "**/*.proto"
+      - api/buf.yaml
+      - api/buf.gen.yaml
+
+"type/dependency":
+  - changed-files:
+    - any-glob-to-any-file:
+      - go.mod
+      - go.sum
+
+"type/docker":
+  - changed-files:
+    - any-glob-to-any-file:
+      - deploy/docker/Dockerfile
+      - deploy/docker/docker-compose.yml

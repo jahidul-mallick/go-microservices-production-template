@@ -1,0 +1,22 @@
+# Keep build context minimal & reproducible
+.git
+.github
+.idea
+.vscode
+bin
+dist
+build
+docs
+deploy/terraform
+**/*_test.go
+**/testdata
+*.md
+!README.md
+.env
+.env.*
+!.env.example
+coverage.out
+coverage.html
+*.prof
+.task
+.cache

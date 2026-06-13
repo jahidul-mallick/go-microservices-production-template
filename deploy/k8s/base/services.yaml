@@ -1,0 +1,127 @@
+# services.yaml — Kubernetes Services for all four platform services.
+#
+# Port naming follows Istio conventions:
+#   "http"       — plain HTTP (L7 routing, retries, timeouts apply)
+#   "grpc"       — gRPC over H2 (Istio applies gRPC-specific policies)
+#   "http-admin" — admin/metrics/health (HTTP, internal only)
+#
+# Consumer services (notification, audit) only expose http-admin because they
+# have no inbound traffic — they pull from Kafka.
+---
+# ── user-service ─────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+  namespace: platform
+  labels:
+    app: user
+    app.kubernetes.io/name: user-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9091"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: user
+    app.kubernetes.io/name: user-service
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+    - name: grpc
+      protocol: TCP
+      port: 9090
+      targetPort: 9090
+    - name: http-admin
+      protocol: TCP
+      port: 9091
+      targetPort: 9091
+---
+# ── api-gateway ───────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: platform
+  labels:
+    app: gateway
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9091"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: gateway
+    app.kubernetes.io/name: api-gateway
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8000
+      targetPort: 8000
+    - name: http-admin
+      protocol: TCP
+      port: 9091
+      targetPort: 9091
+---
+# ── notification-service ──────────────────────────────────────────────────────
+# Admin-only Service: lets Prometheus scrape /metrics without exposing any
+# public endpoint.
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: platform
+  labels:
+    app: notification
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9091"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: notification
+    app.kubernetes.io/name: notification-service
+  ports:
+    - name: http-admin
+      protocol: TCP
+      port: 9091
+      targetPort: 9091
+---
+# ── audit-service ─────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: audit-service
+  namespace: platform
+  labels:
+    app: audit
+    app.kubernetes.io/name: audit-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9091"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: audit
+    app.kubernetes.io/name: audit-service
+  ports:
+    - name: http-admin
+      protocol: TCP
+      port: 9091
+      targetPort: 9091

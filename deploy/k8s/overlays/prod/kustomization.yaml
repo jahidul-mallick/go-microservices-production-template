@@ -1,0 +1,255 @@
+# kustomization.yaml — Production overlay.
+#
+# Changes from base:
+#   - Namespace: platform (canonical production namespace).
+#   - Replicas: 3 for front-line services (gateway, user), 2 for consumers.
+#   - Image tags: pinned semver (update via CI: `kustomize edit set image ...`).
+#   - Resources: production-sized requests and limits.
+#   - ENV: 5% trace sampling, strict auth.
+#   - HPA: wide max range to absorb traffic spikes.
+#   - PDB: minAvailable: 2 for front-line services.
+#   - terminationGracePeriodSeconds: 60 (more drain time for active streams).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: platform
+
+resources:
+  - ../../base
+
+images:
+  - name: ghcr.io/jahidul-mallick/user
+    newTag: "0.1.0"
+  - name: ghcr.io/jahidul-mallick/gateway
+    newTag: "0.1.0"
+  - name: ghcr.io/jahidul-mallick/notification
+    newTag: "0.1.0"
+  - name: ghcr.io/jahidul-mallick/audit
+    newTag: "0.1.0"
+
+patches:
+  # ── Replicas: production HA ────────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: user-service
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: api-gateway
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+    target:
+      kind: Deployment
+      name: notification-service
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+    target:
+      kind: Deployment
+      name: audit-service
+
+  # ── ConfigMap: prod env vars ───────────────────────────────────────────────
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: user-service-env
+      data:
+        ENVIRONMENT: "production"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.05"
+        AUTO_MIGRATE: "false"
+        AUTH_ENABLED: "true"
+        RATE_LIMIT_RPS: "200"
+        RATE_LIMIT_BURST: "400"
+    target:
+      kind: ConfigMap
+      name: user-service-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: api-gateway-env
+      data:
+        ENVIRONMENT: "production"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.05"
+        AUTH_ENABLED: "true"
+        RATE_LIMIT_RPS: "500"
+        RATE_LIMIT_BURST: "1000"
+    target:
+      kind: ConfigMap
+      name: api-gateway-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: notification-service-env
+      data:
+        ENVIRONMENT: "production"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.05"
+    target:
+      kind: ConfigMap
+      name: notification-service-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: audit-service-env
+      data:
+        ENVIRONMENT: "production"
+        LOG_LEVEL: "info"
+        OTEL_TRACES_SAMPLER_RATIO: "0.05"
+    target:
+      kind: ConfigMap
+      name: audit-service-env
+
+  # ── Resources: production-sized ────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+    target:
+      kind: Deployment
+      name: user-service
+
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+    target:
+      kind: Deployment
+      name: api-gateway
+
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+    target:
+      kind: Deployment
+      name: notification-service
+
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+    target:
+      kind: Deployment
+      name: audit-service
+
+  # ── HPA: production bounds ─────────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 20
+    target:
+      kind: HorizontalPodAutoscaler
+      name: user-service
+
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 30
+    target:
+      kind: HorizontalPodAutoscaler
+      name: api-gateway
+
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 8
+    target:
+      kind: HorizontalPodAutoscaler
+      name: notification-service
+
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 6
+    target:
+      kind: HorizontalPodAutoscaler
+      name: audit-service
+
+  # ── PDB: stricter in prod (minAvailable: 2 for front-line) ────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 2
+    target:
+      kind: PodDisruptionBudget
+      name: user-service
+
+  - patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 2
+    target:
+      kind: PodDisruptionBudget
+      name: api-gateway
+
+  # ── Longer termination grace period for prod ───────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/terminationGracePeriodSeconds
+        value: 60
+    target:
+      kind: Deployment
+      name: user-service
+
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/terminationGracePeriodSeconds
+        value: 60
+    target:
+      kind: Deployment
+      name: api-gateway

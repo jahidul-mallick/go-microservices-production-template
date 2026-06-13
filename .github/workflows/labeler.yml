@@ -1,0 +1,35 @@
+# =============================================================================
+# labeler.yml — Automatically apply labels to PRs based on changed file paths.
+#
+# Label definitions live in .github/labeler.yml.
+# The actions/labeler action reads that config and adds/removes labels.
+# =============================================================================
+
+name: PR Labeler
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write   # apply labels
+
+jobs:
+  label:
+    name: Label PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Apply path-based labels
+        uses: actions/labeler@v5
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          configuration-path: .github/labeler.yml
+          sync-labels: true   # remove labels when files no longer match

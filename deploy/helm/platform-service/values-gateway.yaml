@@ -1,0 +1,90 @@
+# =============================================================================
+# values-gateway.yaml — per-service overrides for api-gateway.
+#
+# The gateway is the ONLY service with a public NGINX Ingress (or Istio Gateway
+# in the mesh).  All other services are internal-only.
+# =============================================================================
+
+image:
+  repository: ghcr.io/jahidul-mallick/gateway
+  tag: "0.1.0"
+
+service:
+  name: gateway
+
+# gateway: HTTP only (no gRPC server, no Postgres, no Redis).
+ports:
+  httpEnabled: true
+  http: 8000          # public edge port (differs from user-service)
+  grpcEnabled: false
+  admin: 9091
+
+replicaCount: 2
+
+env:
+  SERVICE_NAME: "api-gateway"
+  ENVIRONMENT: "production"
+  HTTP_PORT: "8000"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  # Upstream user-service — uses the Kubernetes DNS name of the Service.
+  # Within Istio mesh this goes through mTLS automatically.
+  USER_SERVICE_URL: "http://user-service.platform.svc.cluster.local:8080"
+  AUTH_ENABLED: "true"
+  JWT_ISSUER: "https://auth.platform.example"
+  JWT_AUDIENCE: "platform"
+  RATE_LIMIT_RPS: "500"
+  RATE_LIMIT_BURST: "1000"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+
+# gateway is I/O bound — low CPU, moderate memory for connection pools.
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# NGINX Ingress — public entry point for the platform.
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # Rate limiting at ingress layer (defence in depth; app also rate-limits).
+    nginx.ingress.kubernetes.io/limit-rps: "500"
+  hosts:
+    - host: api.platform.example
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: platform-gateway-tls
+      hosts:
+        - api.platform.example
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 20      # gateway scales wider — it's the blast-radius limiter
+  targetCPUUtilizationPercentage: 65
+  targetMemoryUtilizationPercentage: 75
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  interval: 15s        # scrape more frequently for latency SLOs
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack

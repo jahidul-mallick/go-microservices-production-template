@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+// Common, reusable types shared across platform service contracts.
+package platform.common.v1;
+
+// PageRequest is a cursor-based pagination request. Cursor (token) pagination
+// is preferred over offset/limit at scale: it stays correct under concurrent
+// writes and avoids deep-offset table scans.
+message PageRequest {
+  // Maximum number of items to return (server may clamp). Default applied by server.
+  int32 page_size = 1;
+  // Opaque cursor returned by a previous response; empty for the first page.
+  string page_token = 2;
+}
+
+// PageResponse carries the cursor for the next page.
+message PageResponse {
+  // Opaque cursor for the next page; empty when there are no more results.
+  string next_page_token = 1;
+  // Best-effort total count (may be approximate/omitted for very large sets).
+  int64 total_size = 2;
+}
+
+// Sort order for list operations.
+enum SortOrder {
+  SORT_ORDER_UNSPECIFIED = 0;
+  SORT_ORDER_ASC = 1;
+  SORT_ORDER_DESC = 2;
+}

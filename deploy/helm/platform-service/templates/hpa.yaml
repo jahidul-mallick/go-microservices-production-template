@@ -1,0 +1,76 @@
+{{/*
+hpa.yaml — HorizontalPodAutoscaler (autoscaling/v2).
+
+Why v2?  v1 only supports CPU.  v2 allows multiple metrics simultaneously
+(CPU + memory + custom Prometheus metrics via prometheus-adapter) and gives
+finer control over scaling behaviour (stabilization windows, etc.).
+
+Scaling algorithm (Kubernetes default):
+  - Scale UP  when any metric exceeds its target for > stabilizationWindowSeconds (default 0 s).
+  - Scale DOWN when all metrics are below target for > stabilizationWindowSeconds (default 300 s).
+  The 5-minute scale-down window prevents oscillation during bursty traffic.
+
+To add a custom metric (e.g. RPS from Prometheus Adapter), uncomment the
+customMetric block in values.yaml.
+*/}}
+{{- if .Values.hpa.enabled -}}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "platform-service.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "platform-service.fullname" . }}
+  minReplicas: {{ .Values.hpa.minReplicas }}
+  maxReplicas: {{ .Values.hpa.maxReplicas }}
+  metrics:
+    # CPU: scale when average utilization across all pods exceeds the target.
+    # "utilization" is relative to the pod's resource request, so accurate
+    # request values are essential for this metric to be meaningful.
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hpa.targetCPUUtilizationPercentage }}
+    # Memory: useful for services that cache data in-process (e.g. the user
+    # service caches JWT validation keys).  Memory doesn't shrink on its own,
+    # so the scale-down window prevents churning on minor fluctuations.
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hpa.targetMemoryUtilizationPercentage }}
+    {{- if .Values.hpa.customMetric }}
+    # Custom metric from Prometheus Adapter — requires prometheus-adapter to be
+    # installed and configured to expose this metric via the external metrics API.
+    - type: Pods
+      pods:
+        metric:
+          name: {{ .Values.hpa.customMetric.name }}
+        target:
+          type: {{ .Values.hpa.customMetric.type }}
+          averageValue: {{ .Values.hpa.customMetric.target }}
+    {{- end }}
+  behavior:
+    scaleUp:
+      # Scale up immediately when load spikes to minimise latency impact.
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2          # add at most 2 pods per scale event
+          periodSeconds: 60
+    scaleDown:
+      # 5-minute window prevents oscillation during transient traffic drops.
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1          # remove at most 1 pod per scale event
+          periodSeconds: 60
+{{- end }}

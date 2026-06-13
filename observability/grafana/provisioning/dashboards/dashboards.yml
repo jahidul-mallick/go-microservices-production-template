@@ -1,0 +1,19 @@
+# =============================================================================
+# Grafana dashboard provisioning
+# Grafana watches this directory and auto-imports JSON files.
+# =============================================================================
+
+apiVersion: 1
+
+providers:
+  - name:            platform-dashboards
+    orgId:           1
+    folder:          Platform
+    folderUid:       platform-folder
+    type:            file
+    disableDeletion: false    # allow removing dashboards by deleting the JSON
+    updateIntervalSeconds: 30 # poll interval for new/changed files
+    allowUiUpdates:  false    # prevent in-UI edits overwriting the source files
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

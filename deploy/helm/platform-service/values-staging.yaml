@@ -1,0 +1,50 @@
+# =============================================================================
+# values-staging.yaml — staging environment overrides.
+#
+# Staging mirrors production topology but with:
+#   - Fewer replicas (cost savings).
+#   - Lower resource limits.
+#   - Higher trace sampling ratio for pre-release debugging.
+#   - HPA enabled with conservative min/max.
+#   - NetworkPolicy and mTLS enabled (test security parity with prod).
+# =============================================================================
+
+replicaCount: 2
+
+env:
+  ENVIRONMENT: "staging"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  OTEL_TRACES_SAMPLER_RATIO: "0.25"   # 25% sampling for pre-release visibility
+  AUTO_MIGRATE: "false"               # run migrations via CI Job, not on startup
+  AUTH_ENABLED: "true"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack
+
+networkPolicy:
+  enabled: true

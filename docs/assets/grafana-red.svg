@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-label="Grafana Service Overview RED dashboard">
+  <defs>
+    <style>
+      .t { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill:#d8d9da; }
+      .m { font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+      .mut{ fill:#7b8087; }
+      .axis{ fill:#5c6066; }
+    </style>
+    <linearGradient id="gfill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#73bf69" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#73bf69" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="520" fill="#111217"/>
+
+  <!-- top nav -->
+  <rect x="0" y="0" width="1280" height="46" fill="#0b0c0e"/>
+  <rect x="0" y="45" width="1280" height="1" fill="#23262b"/>
+  <circle cx="26" cy="23" r="9" fill="#f15a29"/><text x="26" y="27" class="t" font-size="11" text-anchor="middle" font-weight="700" fill="#fff">G</text>
+  <text x="48" y="28" class="t" font-size="15" font-weight="700">Service Overview · RED</text>
+  <g class="m" font-size="12">
+    <rect x="248" y="12" width="172" height="24" rx="5" fill="#181b1f" stroke="#2a2e34"/>
+    <text x="262" y="28" class="mut">service =</text><text x="330" y="28" fill="#5794f2">user-service ▾</text>
+    <rect x="1086" y="12" width="170" height="24" rx="5" fill="#181b1f" stroke="#2a2e34"/>
+    <text x="1100" y="28" class="mut">🕑 Last 1 hour ▾</text>
+  </g>
+
+  <!-- ===== row 1: three time-series panels ===== -->
+  <!-- Panel: request rate -->
+  <g transform="translate(24,60)">
+    <rect width="400" height="230" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="24" class="t" font-size="13">Request rate</text><text x="120" y="24" class="m mut" font-size="11">req/s by route</text>
+    <g stroke="#23262b" stroke-width="1">
+      <line x1="46" y1="56" x2="386" y2="56"/><line x1="46" y1="98" x2="386" y2="98"/>
+      <line x1="46" y1="140" x2="386" y2="140"/><line x1="46" y1="182" x2="386" y2="182"/>
+    </g>
+    <g class="m axis" font-size="9"><text x="14" y="60">900</text><text x="14" y="102">600</text><text x="14" y="144">300</text><text x="14" y="186">0</text></g>
+    <polyline fill="none" stroke="#5794f2" stroke-width="2" points="46,150 90,138 134,142 178,120 222,128 266,104 310,112 354,92 386,98"/>
+    <polyline fill="none" stroke="#73bf69" stroke-width="2" points="46,168 90,160 134,164 178,150 222,156 266,146 310,150 354,140 386,144"/>
+    <polyline fill="none" stroke="#ff9830" stroke-width="1.6" points="46,178 90,176 134,174 178,170 222,172 266,168 310,170 354,166 386,168"/>
+    <g class="m" font-size="9.5"><rect x="250" y="200" width="9" height="9" fill="#5794f2"/><text x="263" y="208" class="mut">GET list</text>
+      <rect x="316" y="200" width="9" height="9" fill="#73bf69"/><text x="329" y="208" class="mut">GET /{id}</text></g>
+  </g>
+
+  <!-- Panel: error rate -->
+  <g transform="translate(440,60)">
+    <rect width="400" height="230" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="24" class="t" font-size="13">Error rate</text><text x="100" y="24" class="m mut" font-size="11">5xx ratio · SLO 1%</text>
+    <line x1="46" y1="92" x2="386" y2="92" stroke="#f2495c" stroke-width="1" stroke-dasharray="4 4" opacity="0.7"/>
+    <text x="350" y="88" class="m" font-size="9" fill="#f2495c">SLO</text>
+    <g stroke="#23262b" stroke-width="1"><line x1="46" y1="56" x2="386" y2="56"/><line x1="46" y1="140" x2="386" y2="140"/><line x1="46" y1="182" x2="386" y2="182"/></g>
+    <g class="m axis" font-size="9"><text x="18" y="60">2%</text><text x="18" y="144">.5%</text><text x="22" y="186">0</text></g>
+    <polyline fill="none" stroke="#f2495c" stroke-width="2" points="46,176 90,174 134,178 178,170 222,168 266,176 310,160 354,172 386,168"/>
+    <text x="300" y="208" class="m mut" font-size="9.5">current 0.21%</text>
+  </g>
+
+  <!-- Panel: latency -->
+  <g transform="translate(856,60)">
+    <rect width="400" height="230" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="24" class="t" font-size="13">Latency</text><text x="80" y="24" class="m mut" font-size="11">p50 / p95 / p99 (ms)</text>
+    <g stroke="#23262b" stroke-width="1"><line x1="46" y1="56" x2="386" y2="56"/><line x1="46" y1="98" x2="386" y2="98"/><line x1="46" y1="140" x2="386" y2="140"/><line x1="46" y1="182" x2="386" y2="182"/></g>
+    <g class="m axis" font-size="9"><text x="14" y="60">300</text><text x="14" y="102">200</text><text x="14" y="144">100</text><text x="22" y="186">0</text></g>
+    <polyline fill="none" stroke="#fade2a" stroke-width="2" points="46,96 90,90 134,100 178,84 222,92 266,78 310,96 354,82 386,88"/>
+    <polyline fill="none" stroke="#ff9830" stroke-width="2" points="46,150 90,146 134,152 178,140 222,148 266,138 310,146 354,136 386,142"/>
+    <polyline fill="none" stroke="#73bf69" stroke-width="2" points="46,172 90,170 134,174 178,166 222,170 266,164 310,168 354,162 386,166"/>
+    <g class="m" font-size="9.5"><rect x="180" y="200" width="9" height="9" fill="#fade2a"/><text x="193" y="208" class="mut">p99</text>
+      <rect x="232" y="200" width="9" height="9" fill="#ff9830"/><text x="245" y="208" class="mut">p95</text>
+      <rect x="284" y="200" width="9" height="9" fill="#73bf69"/><text x="297" y="208" class="mut">p50</text></g>
+  </g>
+
+  <!-- ===== row 2: stat panels + saturation ===== -->
+  <g transform="translate(24,304)">
+    <rect width="248" height="196" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="26" class="t" font-size="13" fill="#7b8087">Availability (30d SLO)</text>
+    <text x="124" y="108" class="t" font-size="46" font-weight="800" fill="#73bf69" text-anchor="middle">99.97%</text>
+    <text x="124" y="140" class="m" font-size="12" fill="#7b8087" text-anchor="middle">target 99.9%</text>
+    <rect x="24" y="158" width="200" height="8" rx="4" fill="#23262b"/><rect x="24" y="158" width="188" height="8" rx="4" fill="#73bf69"/>
+  </g>
+  <g transform="translate(288,304)">
+    <rect width="248" height="196" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="26" class="t" font-size="13" fill="#7b8087">p99 latency</text>
+    <text x="124" y="108" class="t" font-size="46" font-weight="800" fill="#73bf69" text-anchor="middle">142<tspan font-size="20" fill="#7b8087"> ms</tspan></text>
+    <text x="124" y="140" class="m" font-size="12" fill="#7b8087" text-anchor="middle">budget &lt; 500 ms</text>
+  </g>
+  <g transform="translate(552,304)">
+    <rect width="248" height="196" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="26" class="t" font-size="13" fill="#7b8087">Error budget left</text>
+    <text x="124" y="108" class="t" font-size="46" font-weight="800" fill="#fade2a" text-anchor="middle">68%</text>
+    <text x="124" y="140" class="m" font-size="12" fill="#7b8087" text-anchor="middle">burn 0.4x (slow)</text>
+  </g>
+  <g transform="translate(816,304)">
+    <rect width="440" height="196" rx="6" fill="#181b1f" stroke="#22252b"/>
+    <text x="14" y="26" class="t" font-size="13">In-flight requests &amp; pool saturation</text>
+    <g stroke="#23262b" stroke-width="1"><line x1="46" y1="60" x2="424" y2="60"/><line x1="46" y1="104" x2="424" y2="104"/><line x1="46" y1="148" x2="424" y2="148"/></g>
+    <polygon fill="url(#gfill)" points="46,150 94,140 142,144 190,126 238,132 286,118 334,128 382,110 424,118 424,168 46,168"/>
+    <polyline fill="none" stroke="#73bf69" stroke-width="2" points="46,150 94,140 142,144 190,126 238,132 286,118 334,128 382,110 424,118"/>
+    <g class="m axis" font-size="9"><text x="18" y="64">40</text><text x="18" y="108">20</text><text x="22" y="172">0</text></g>
+    <text x="300" y="190" class="m mut" font-size="9.5">max conns 20 · idle 2</text>
+  </g>
+</svg>

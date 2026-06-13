@@ -1,0 +1,194 @@
+# destinationrule.yaml — Istio DestinationRules.
+#
+# DestinationRule configures:
+#   1. Subset definitions (v1 / v2) for canary routing.
+#   2. Traffic policy (connection pool limits, outlier detection / circuit breaker).
+#   3. TLS mode: ISTIO_MUTUAL — Envoy handles mTLS automatically using
+#      SPIFFE certificates from istiod; no app code changes needed.
+#
+# CONNECTION POOL (prevents cascade failures):
+#   - tcp.maxConnections: total concurrent TCP connections this sidecar will
+#     open to the destination.  Excess connections are queued then rejected.
+#   - http.http1MaxPendingRequests: max HTTP/1.1 requests queued while waiting
+#     for a connection (lower = fail faster rather than queue and timeout).
+#   - http.http2MaxRequests: concurrent HTTP/2 requests (gRPC uses H2).
+#   - http.maxRequestsPerConnection: forces connection recycling, preventing a
+#     single long-lived connection from accumulating state on a bad host.
+#
+# OUTLIER DETECTION (circuit breaker):
+#   When a pod returns too many 5xx responses, Envoy temporarily ejects it from
+#   the load-balancing pool.  This prevents the caller from repeatedly hitting a
+#   degraded pod while it self-heals (e.g. restarts, reconnects to DB).
+#   - consecutive5xxErrors: eject after N consecutive 5xx.
+#   - interval: scan window for error counting.
+#   - baseEjectionTime: first ejection lasts this long; doubles each time.
+#   - maxEjectionPercent: never eject more than X% of the pool (prevents taking
+#     ALL pods offline if a spike of errors occurs simultaneously).
+---
+# ── user-service DestinationRule ─────────────────────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: user-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  host: user-service.platform.svc.cluster.local
+  trafficPolicy:
+    tls:
+      # ISTIO_MUTUAL: Envoy injects mTLS using certs from istiod.
+      # The application sends plain HTTP/gRPC; Envoy encrypts transparently.
+      mode: ISTIO_MUTUAL
+
+    connectionPool:
+      tcp:
+        # Max concurrent TCP connections to user-service pods.
+        # With 3 replicas and maxConnections:100, each pod gets ~33 connections.
+        maxConnections: 100
+        connectTimeout: 5s
+      http:
+        # Queue depth for HTTP/1.1 — low value forces fast failure.
+        http1MaxPendingRequests: 50
+        # Concurrent gRPC (H2) streams — higher because H2 multiplexes.
+        http2MaxRequests: 200
+        # Force connection recycling every 100 requests to avoid hot spots.
+        maxRequestsPerConnection: 100
+        # Close idle connections after 30 s to reclaim resources.
+        idleTimeout: 30s
+
+    outlierDetection:
+      # Eject a host after 5 consecutive 5xx errors.
+      consecutive5xxErrors: 5
+      # Evaluate the error window every 30 s.
+      interval: 30s
+      # Ejected host stays out of rotation for at least 30 s (doubles each ejection).
+      baseEjectionTime: 30s
+      # Never eject more than 50% of the pool (protects against full outage).
+      maxEjectionPercent: 50
+      # Also detect local (connection-level) errors as 5xx-equivalent.
+      consecutiveLocalOriginFailures: 5
+      splitExternalLocalOriginErrors: true
+
+  # Subsets used by VirtualService for canary routing.
+  # `version` label is set on the Pod template by the Deployment/Helm chart.
+  subsets:
+    - name: v1
+      labels:
+        version: "0.1.0"   # matches Deployment image tag for v1 pods
+    - name: v2
+      labels:
+        version: "0.2.0"   # update when v2 Deployment is deployed
+      # Per-subset traffic policy override: v2 gets a lower connection limit
+      # during canary phase to bound blast radius.
+      trafficPolicy:
+        connectionPool:
+          http:
+            http2MaxRequests: 50   # conservative during canary
+---
+# ── api-gateway DestinationRule ───────────────────────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: api-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  host: api-gateway.platform.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 200     # gateway handles more concurrent conns
+        connectTimeout: 5s
+      http:
+        http1MaxPendingRequests: 100
+        http2MaxRequests: 500
+        maxRequestsPerConnection: 200
+        idleTimeout: 60s        # longer for edge service (browser keep-alives)
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 30    # conservative — gateway is the only ingress point
+  subsets:
+    - name: v1
+      labels:
+        version: "0.1.0"
+    - name: v2
+      labels:
+        version: "0.2.0"
+---
+# ── notification-service DestinationRule ──────────────────────────────────────
+# notification-service has no inbound HTTP traffic from other services;
+# DestinationRule still needed for mTLS mode and as a best-practice baseline.
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: notification-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  host: notification-service.platform.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 20
+        connectTimeout: 5s
+      http:
+        http1MaxPendingRequests: 10
+        http2MaxRequests: 50
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+  subsets:
+    - name: v1
+      labels:
+        version: "0.1.0"
+    - name: v2
+      labels:
+        version: "0.2.0"
+---
+# ── audit-service DestinationRule ─────────────────────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: audit-service
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  host: audit-service.platform.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 20
+        connectTimeout: 5s
+      http:
+        http1MaxPendingRequests: 10
+        http2MaxRequests: 50
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+  subsets:
+    - name: v1
+      labels:
+        version: "0.1.0"
+    - name: v2
+      labels:
+        version: "0.2.0"

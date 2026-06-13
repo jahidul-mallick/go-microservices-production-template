@@ -1,0 +1,320 @@
+# =============================================================================
+# values.yaml — DEFAULT values for the platform-service Helm chart.
+#
+# Override by passing -f values-<service>.yaml and/or -f values-<env>.yaml.
+# Secrets (marked "CHANGE_ME") must come from an external secrets provider
+# (e.g. External Secrets Operator pulling from AWS SSM / Vault) — never store
+# real credentials in this file or in a values-*.yaml committed to git.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Image
+# ---------------------------------------------------------------------------
+image:
+  # Registry + repository.  Tag is overridden per release.
+  repository: ghcr.io/jahidul-mallick/user
+  # pullPolicy: IfNotPresent in staging/prod; Always during active development.
+  pullPolicy: IfNotPresent
+  tag: "0.1.0"
+
+imagePullSecrets: []
+#  - name: ghcr-pull-secret
+
+# ---------------------------------------------------------------------------
+# Service identity (used in labels, SERVICE_NAME env var, etc.)
+# ---------------------------------------------------------------------------
+service:
+  name: user            # short app label — must match app= convention
+  fullname: ""          # override the release-name computed fullname if needed
+
+# ---------------------------------------------------------------------------
+# Replica count — overridden per environment
+# ---------------------------------------------------------------------------
+replicaCount: 2
+
+# ---------------------------------------------------------------------------
+# Ports — enable only the ports the service actually listens on.
+# Consumers (notification, audit) set httpEnabled:false and grpcEnabled:false.
+# ---------------------------------------------------------------------------
+ports:
+  httpEnabled: true
+  http: 8080            # public REST port
+
+  grpcEnabled: false    # only user-service exposes gRPC
+  grpc: 9090
+
+  # Admin port is ALWAYS enabled; probes and Prometheus scrape it.
+  admin: 9091
+
+# ---------------------------------------------------------------------------
+# Kubernetes Service resource
+# ---------------------------------------------------------------------------
+serviceResource:
+  type: ClusterIP
+  # Named ports so Istio / NetworkPolicies / ServiceMonitors can reference by name.
+  annotations: {}
+
+# ---------------------------------------------------------------------------
+# Ingress (NGINX) — only api-gateway enables this
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    # Enable CORS if needed:
+    # nginx.ingress.kubernetes.io/enable-cors: "true"
+  hosts:
+    - host: api.platform.example
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: platform-tls
+      hosts:
+        - api.platform.example
+
+# ---------------------------------------------------------------------------
+# Environment variables — non-sensitive (go into ConfigMap)
+# ---------------------------------------------------------------------------
+env:
+  SERVICE_NAME: "user-service"
+  ENVIRONMENT: "production"
+  HTTP_PORT: "8080"
+  GRPC_PORT: "9090"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  REDIS_ADDR: "redis-master.platform.svc.cluster.local:6379"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  KAFKA_CONSUMER_GROUP: "user-service"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+  JWT_ISSUER: "https://auth.platform.example"
+  JWT_AUDIENCE: "platform"
+  AUTH_ENABLED: "true"
+  RATE_LIMIT_RPS: "100"
+  RATE_LIMIT_BURST: "200"
+  AUTO_MIGRATE: "false"   # only user-service in dev/migration jobs should be true
+
+# ---------------------------------------------------------------------------
+# Secret env vars — values here are PLACEHOLDERS.
+# In production these keys are populated by External Secrets Operator or
+# a Helm secrets plugin (helm-secrets + SOPS / Vault).
+# The Secret template creates the k8s Secret; the Deployment mounts it via
+# envFrom so no secret value ever appears in the Deployment YAML.
+# ---------------------------------------------------------------------------
+secretEnv:
+  POSTGRES_DSN: "CHANGE_ME"          # postgres://user:pass@host/db
+  REDIS_PASSWORD: "CHANGE_ME"
+  JWT_SIGNING_KEY: "CHANGE_ME"       # 32+ byte random string
+
+# ---------------------------------------------------------------------------
+# Resource requests / limits — tune per service and environment.
+# These defaults are deliberately conservative (suitable for a 3-node dev
+# cluster).  Prod values are in values-prod.yaml.
+# Rule of thumb: limits ~2× requests to allow bursting without OOMKilling.
+# ---------------------------------------------------------------------------
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# ---------------------------------------------------------------------------
+# Horizontal Pod Autoscaler (HPA v2 — requires metrics-server)
+# ---------------------------------------------------------------------------
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  # Scale up when avg CPU across all pods exceeds 70 %.
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+  # Optional custom metric from Prometheus Adapter (e.g. RPS per pod).
+  # customMetric:
+  #   name: http_requests_per_second
+  #   target: 500
+  #   type: AverageValue
+
+# ---------------------------------------------------------------------------
+# Pod Disruption Budget — ensure at least 1 pod is always available during
+# voluntary disruptions (node drains, rolling upgrades).
+# ---------------------------------------------------------------------------
+pdb:
+  enabled: true
+  minAvailable: 1   # use percentage ("50%") for large deployments
+
+# ---------------------------------------------------------------------------
+# Service Account
+# ---------------------------------------------------------------------------
+serviceAccount:
+  create: true
+  annotations: {}
+    # For IRSA (AWS) or Workload Identity (GCP):
+    # eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/platform-user
+  name: ""   # defaults to chart fullname
+
+# ---------------------------------------------------------------------------
+# Pod-level security context — applied to the entire Pod.
+# runAsNonRoot + runAsUser 65532 (nonroot) matches the distroless base image.
+# ---------------------------------------------------------------------------
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# ---------------------------------------------------------------------------
+# Container-level security context — applied to the app container only.
+# ---------------------------------------------------------------------------
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+# ---------------------------------------------------------------------------
+# Probes — all target the admin port 9091 (NOT the public port) because the
+# admin server starts first and the public server is only available when all
+# dependencies (Postgres, Redis, Kafka) are ready.
+#
+# Probe ordering:
+#   1. startupProbe — gives the process time to connect to deps and run
+#      AUTO_MIGRATE before the kubelet begins liveness checks.
+#   2. livenessProbe — restarts the pod if the process hangs.
+#   3. readinessProbe — removes the pod from Service endpoints if it
+#      reports unhealthy (e.g. a dependency went away transiently).
+# ---------------------------------------------------------------------------
+probes:
+  startup:
+    httpGet:
+      path: /startupz
+      port: 9091
+    failureThreshold: 30      # 30 × 5s = 150 s max startup time
+    periodSeconds: 5
+    initialDelaySeconds: 5
+    timeoutSeconds: 3
+  liveness:
+    httpGet:
+      path: /livez
+      port: 9091
+    initialDelaySeconds: 0    # kubelet waits for startup to pass first
+    periodSeconds: 15
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    httpGet:
+      path: /readyz
+      port: 9091
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    failureThreshold: 3
+    successThreshold: 1
+    timeoutSeconds: 3
+
+# ---------------------------------------------------------------------------
+# Topology — spread pods across zones; soft anti-affinity across nodes.
+# ---------------------------------------------------------------------------
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels: {}   # filled in by _helpers.tpl using selectorLabels
+
+podAntiAffinity:
+  # "soft" (preferredDuringScheduling) — we prefer spreading but won't block
+  # scheduling if only one node is available (e.g. dev cluster).
+  preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      podAffinityTerm:
+        topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels: {}   # filled in by _helpers.tpl
+
+# ---------------------------------------------------------------------------
+# Graceful shutdown
+# ---------------------------------------------------------------------------
+# terminationGracePeriodSeconds must be > preStop sleep so the process has
+# time to drain in-flight requests before SIGKILL.
+terminationGracePeriodSeconds: 30
+# preStop sleep gives Envoy/kube-proxy time to remove the pod from endpoints
+# before the process shuts down, preventing dropped connections.
+preStopSleepSeconds: 5
+
+# ---------------------------------------------------------------------------
+# Deployment strategy
+# ---------------------------------------------------------------------------
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0   # zero downtime — always have `replicaCount` pods
+
+revisionHistoryLimit: 5
+
+# ---------------------------------------------------------------------------
+# Extra volumes — for consumers that need /tmp (readOnlyRootFilesystem)
+# ---------------------------------------------------------------------------
+extraVolumes: []
+#  - name: tmp
+#    emptyDir: {}
+extraVolumeMounts: []
+#  - name: tmp
+#    mountPath: /tmp
+
+# ---------------------------------------------------------------------------
+# Pod annotations (used for Prometheus scraping if ServiceMonitor is disabled)
+# ---------------------------------------------------------------------------
+podAnnotations: {}
+#  prometheus.io/scrape: "true"
+#  prometheus.io/port:   "9091"
+#  prometheus.io/path:   "/metrics"
+
+# ---------------------------------------------------------------------------
+# ServiceMonitor — preferred over pod annotations when Prometheus Operator
+# (kube-prometheus-stack) is installed.
+# ---------------------------------------------------------------------------
+serviceMonitor:
+  enabled: true
+  # namespace where the Prometheus Operator is watching (usually monitoring)
+  namespace: monitoring
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack   # must match Prometheus CR's serviceMonitorSelector
+
+# ---------------------------------------------------------------------------
+# Network Policy — default-deny all ingress/egress with explicit allow rules.
+# Set to false ONLY for local development; never disable in staging/prod.
+# ---------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+
+# ---------------------------------------------------------------------------
+# Istio sidecar injection — label is set on the Namespace (done separately);
+# the annotation below opts individual pods in/out when needed.
+# ---------------------------------------------------------------------------
+istio:
+  inject: true   # sets sidecar.istio.io/inject annotation
+
+# ---------------------------------------------------------------------------
+# Node selector / tolerations (optional)
+# ---------------------------------------------------------------------------
+nodeSelector: {}
+tolerations: []
+
+# ---------------------------------------------------------------------------
+# Additional labels/annotations on the Deployment/Pod
+# ---------------------------------------------------------------------------
+deploymentAnnotations: {}
+commonLabels: {}

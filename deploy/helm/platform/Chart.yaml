@@ -1,0 +1,43 @@
+# Chart.yaml — Umbrella (parent) chart for the full platform.
+#
+# This chart has no templates of its own — it is a pure aggregator.
+# Each dependency alias maps to a separate Helm release so that:
+#   1. Each service can be rolled back independently.
+#   2. `helm upgrade platform` upgrades ALL services atomically (useful for
+#      coordinated releases but risky; prefer per-service upgrades in prod).
+#
+# Dependencies use `file://` references so the sub-chart source is the local
+# monorepo copy — no chart repository is required.  In a CI/CD pipeline that
+# publishes the sub-chart to OCI (ghcr.io), change `repository` to the OCI URL.
+apiVersion: v2
+name: platform
+description: >
+  Umbrella chart that installs all four platform microservices in one command.
+  Each service is a separate Helm release (dependency alias) so they can be
+  upgraded independently.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+maintainers:
+  - name: Jahidul Mallick
+    email: jahidul.mallick@wanaware.com
+dependencies:
+  - name: platform-service
+    version: "0.1.0"
+    repository: "file://../platform-service"
+    alias: user
+
+  - name: platform-service
+    version: "0.1.0"
+    repository: "file://../platform-service"
+    alias: gateway
+
+  - name: platform-service
+    version: "0.1.0"
+    repository: "file://../platform-service"
+    alias: notification
+
+  - name: platform-service
+    version: "0.1.0"
+    repository: "file://../platform-service"
+    alias: audit

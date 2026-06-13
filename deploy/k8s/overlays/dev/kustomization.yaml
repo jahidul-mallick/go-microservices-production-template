@@ -1,0 +1,147 @@
+# kustomization.yaml — Dev overlay.
+#
+# Changes from base:
+#   - Namespace: platform-dev (allows multiple envs on same cluster).
+#   - Replicas: 1 for all services (no HA needed in dev).
+#   - Image tags: "dev" (latest build from main branch).
+#   - Resources: relaxed limits.
+#   - ENV: debug logging, full trace sampling, AUTH_ENABLED=false.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: platform-dev
+
+resources:
+  - ../../base
+
+# Override image tags for dev
+images:
+  - name: ghcr.io/jahidul-mallick/user
+    newTag: "dev"
+  - name: ghcr.io/jahidul-mallick/gateway
+    newTag: "dev"
+  - name: ghcr.io/jahidul-mallick/notification
+    newTag: "dev"
+  - name: ghcr.io/jahidul-mallick/audit
+    newTag: "dev"
+
+patches:
+  # ── Replicas: scale down to 1 in dev ──────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+    target:
+      kind: Deployment
+      name: user-service
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+    target:
+      kind: Deployment
+      name: api-gateway
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+    target:
+      kind: Deployment
+      name: notification-service
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+    target:
+      kind: Deployment
+      name: audit-service
+
+  # ── ConfigMap patches: dev env vars ───────────────────────────────────────
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: user-service-env
+      data:
+        ENVIRONMENT: "development"
+        LOG_LEVEL: "debug"
+        OTEL_TRACES_SAMPLER_RATIO: "1.0"
+        AUTO_MIGRATE: "true"
+        AUTH_ENABLED: "false"
+    target:
+      kind: ConfigMap
+      name: user-service-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: api-gateway-env
+      data:
+        ENVIRONMENT: "development"
+        LOG_LEVEL: "debug"
+        OTEL_TRACES_SAMPLER_RATIO: "1.0"
+        AUTH_ENABLED: "false"
+    target:
+      kind: ConfigMap
+      name: api-gateway-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: notification-service-env
+      data:
+        ENVIRONMENT: "development"
+        LOG_LEVEL: "debug"
+        OTEL_TRACES_SAMPLER_RATIO: "1.0"
+    target:
+      kind: ConfigMap
+      name: notification-service-env
+
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: audit-service-env
+      data:
+        ENVIRONMENT: "development"
+        LOG_LEVEL: "debug"
+        OTEL_TRACES_SAMPLER_RATIO: "1.0"
+    target:
+      kind: ConfigMap
+      name: audit-service-env
+
+  # ── Resources: smaller in dev ─────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+    target:
+      kind: Deployment
+
+  # ── HPA: disable in dev (set min=max=1) ───────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 1
+    target:
+      kind: HorizontalPodAutoscaler
+
+  # ── Namespace for dev ─────────────────────────────────────────────────────
+  - patch: |-
+      - op: replace
+        path: /metadata/name
+        value: platform-dev
+    target:
+      kind: Namespace
+      name: platform

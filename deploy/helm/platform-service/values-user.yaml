@@ -1,0 +1,107 @@
+# =============================================================================
+# values-user.yaml — per-service overrides for user-service.
+#
+# Usage:
+#   helm upgrade --install user deploy/helm/platform-service \
+#     -f deploy/helm/platform-service/values-user.yaml \
+#     -f deploy/helm/platform-service/values-prod.yaml \
+#     -n platform
+# =============================================================================
+
+image:
+  repository: ghcr.io/jahidul-mallick/user
+  tag: "0.1.0"
+
+service:
+  name: user
+
+# user-service exposes HTTP (REST) + gRPC + admin.
+ports:
+  httpEnabled: true
+  http: 8080
+  grpcEnabled: true
+  grpc: 9090
+  admin: 9091
+
+replicaCount: 2
+
+env:
+  SERVICE_NAME: "user-service"
+  ENVIRONMENT: "production"
+  HTTP_PORT: "8080"
+  GRPC_PORT: "9090"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  # AUTO_MIGRATE: "false" in production — run migrations as a Job or init container.
+  # Set to "true" only in dev or a dedicated migration job.
+  AUTO_MIGRATE: "false"
+  REDIS_ADDR: "redis-master.platform.svc.cluster.local:6379"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  KAFKA_CONSUMER_GROUP: "user-service"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+  JWT_ISSUER: "https://auth.platform.example"
+  JWT_AUDIENCE: "platform"
+  AUTH_ENABLED: "true"
+  RATE_LIMIT_RPS: "200"
+  RATE_LIMIT_BURST: "400"
+
+# user-service is the most resource-intensive: Postgres pool + Redis + gRPC.
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# user-service can take longer to start because it runs AUTO_MIGRATE in dev.
+probes:
+  startup:
+    httpGet:
+      path: /startupz
+      port: 9091
+    failureThreshold: 60     # 60 × 5s = 300 s (5 min) for migrations
+    periodSeconds: 5
+    initialDelaySeconds: 5
+    timeoutSeconds: 5
+  liveness:
+    httpGet:
+      path: /livez
+      port: 9091
+    initialDelaySeconds: 0
+    periodSeconds: 15
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    httpGet:
+      path: /readyz
+      port: 9091
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    failureThreshold: 3
+    successThreshold: 1
+    timeoutSeconds: 5
+
+# No NGINX ingress — user-service is reached only via api-gateway inside mesh.
+ingress:
+  enabled: false
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack

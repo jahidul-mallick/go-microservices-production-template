@@ -1,0 +1,207 @@
+# authorization-policy.yaml — Istio AuthorizationPolicy (L7 RBAC).
+#
+# AuthorizationPolicy works at the Envoy sidecar layer (L7) and enforces
+# identity-based access control using SPIFFE principals derived from mTLS
+# certificates.  It complements NetworkPolicy (L3/L4) — both must allow traffic
+# for a request to succeed (defence in depth).
+#
+# Principal format: cluster.local/ns/<namespace>/sa/<service-account-name>
+#
+# IMPORTANT: The deny-all policy is applied FIRST (order: deny > allow in Istio).
+# Each service gets an explicit allow policy for its permitted callers.
+#
+# Verification:
+#   kubectl exec -n platform <pod> -c istio-proxy -- \
+#     pilot-agent request GET /debug/authz
+#   Also check: Kiali → Service → Auth policy tab.
+---
+# ── Deny-all for the platform namespace ──────────────────────────────────────
+# This is the "default deny" that forces every allowed path to be explicitly
+# enumerated below.  Without this, Istio's default is allow-all, which is
+# NOT acceptable in a zero-trust environment.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # No selector = applies to ALL workloads in the namespace.
+  # No rules = deny all by default (empty rules list = no allow rules).
+  {}
+---
+# ── Allow: Istio ingressgateway → api-gateway ─────────────────────────────────
+# The ingressgateway has its own SPIFFE identity; we allow it to call
+# api-gateway on port 8000.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-ingressgateway-to-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: gateway
+  rules:
+    - from:
+        - source:
+            # Istio ingressgateway ServiceAccount principal.
+            principals:
+              - "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+      to:
+        - operation:
+            ports: ["8000"]
+            # Allow all HTTP methods — gateway is an edge proxy.
+            methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
+---
+# ── Allow: api-gateway → user-service (HTTP + gRPC) ──────────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-gateway-to-user
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: user
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/platform/sa/api-gateway"
+      to:
+        - operation:
+            # HTTP REST (port 8080) and gRPC (port 9090)
+            ports: ["8080", "9090"]
+---
+# ── Allow: Prometheus → all services on admin port 9091 ──────────────────────
+# Prometheus runs in the monitoring namespace with its own ServiceAccount.
+# It scrapes /metrics on all four services.
+#
+# NOTE: We use a separate AuthorizationPolicy per target service because
+# Istio AuthorizationPolicy selectors are per-workload.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape-user
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: user
+  rules:
+    - from:
+        - source:
+            # kube-prometheus-stack Prometheus ServiceAccount.
+            # Adjust if your Prometheus SA name differs.
+            principals:
+              - "cluster.local/ns/monitoring/sa/kube-prometheus-stack-prometheus"
+      to:
+        - operation:
+            ports: ["9091"]
+            paths: ["/metrics"]
+            methods: ["GET"]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape-gateway
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: gateway
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/monitoring/sa/kube-prometheus-stack-prometheus"
+      to:
+        - operation:
+            ports: ["9091"]
+            paths: ["/metrics"]
+            methods: ["GET"]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape-notification
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: notification
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/monitoring/sa/kube-prometheus-stack-prometheus"
+      to:
+        - operation:
+            ports: ["9091"]
+            paths: ["/metrics"]
+            methods: ["GET"]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape-audit
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: audit
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/monitoring/sa/kube-prometheus-stack-prometheus"
+      to:
+        - operation:
+            ports: ["9091"]
+            paths: ["/metrics"]
+            methods: ["GET"]
+---
+# ── Allow: health probes on admin port from kubelets ─────────────────────────
+# Kubelet health probes come from the node IP (not an in-mesh identity).
+# By default, Istio does NOT enforce AuthorizationPolicy for probes that
+# originate from the node (they use the HostNetwork IP) — kubelet probes are
+# auto-exempted.  This policy is documented here for clarity.
+#
+# If you configure `--authorization-mode=RBAC` on kubelet, you may need to
+# add additional exemptions.  The safest approach is to allow port 9091 from
+# all sources within the cluster for health paths only:
+#
+# Uncomment below if probes fail with RBAC_DENY in logs:
+# apiVersion: security.istio.io/v1beta1
+# kind: AuthorizationPolicy
+# metadata:
+#   name: allow-kubelet-probes
+#   namespace: platform
+# spec:
+#   rules:
+#     - to:
+#         - operation:
+#             ports: ["9091"]
+#             paths: ["/livez", "/readyz", "/startupz"]
+#             methods: ["GET"]

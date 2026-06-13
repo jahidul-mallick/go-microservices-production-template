@@ -1,0 +1,165 @@
+# =============================================================================
+# Prometheus — platform observability stack
+# Image: prom/prometheus:v3.1.0
+#
+# Scrape topology (all metrics on admin port 9091):
+#   user:9091       gateway:9091       notification:9091       audit:9091
+#   otel-collector:8889   (span-based RED from collector prometheus exporter)
+#   prometheus:9090       (self-scrape)
+# =============================================================================
+
+global:
+  scrape_interval:     15s   # how often to scrape targets
+  evaluation_interval: 15s   # how often to evaluate rules
+  scrape_timeout:      10s
+
+  # Labels added to every time-series produced by THIS Prometheus instance.
+  # Useful when federating or shipping to a central Thanos/Cortex.
+  external_labels:
+    environment: development
+    cluster:     local
+
+# Rule files are mounted into the container at /etc/prometheus/rules/
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# ---------------------------------------------------------------------------
+# Alertmanager (wire up when you have one)
+# ---------------------------------------------------------------------------
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager:9093"]
+
+# =============================================================================
+# SCRAPE CONFIGS
+# =============================================================================
+scrape_configs:
+
+  # ---------------------------------------------------------------------------
+  # 1. Application services — admin port 9091
+  #    Each service exposes /metrics, /livez, /readyz on this port.
+  # ---------------------------------------------------------------------------
+  - job_name: user
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["user:9091"]
+        labels:
+          service: user
+          env:     development
+
+  - job_name: gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["gateway:9091"]
+        labels:
+          service: gateway
+          env:     development
+
+  - job_name: notification
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["notification:9091"]
+        labels:
+          service: notification
+          env:     development
+
+  - job_name: audit
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["audit:9091"]
+        labels:
+          service: audit
+          env:     development
+
+  # ---------------------------------------------------------------------------
+  # 2. OpenTelemetry Collector — span-based RED metrics
+  # ---------------------------------------------------------------------------
+  - job_name: otel-collector
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["otel-collector:8889"]
+        labels:
+          component: otel-collector
+
+  # ---------------------------------------------------------------------------
+  # 3. Prometheus self-scrape
+  # ---------------------------------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+# =============================================================================
+# KUBERNETES SERVICE DISCOVERY (uncomment when deploying to K8s)
+# =============================================================================
+# This block uses pod-annotation-based discovery, which is the lightweight
+# alternative to the kube-prometheus-stack ServiceMonitor CRD approach.
+#
+# Annotation convention (add to each service Pod spec):
+#   prometheus.io/scrape: "true"
+#   prometheus.io/port:   "9091"
+#   prometheus.io/path:   "/metrics"
+#
+# ---------------------------------------------------------------------------
+# - job_name: kubernetes-pods
+#   kubernetes_sd_configs:
+#     - role: pod
+#       # namespaces:               # uncomment to restrict to specific NS
+#       #   names: [platform]
+#
+#   relabel_configs:
+#     # Only scrape pods with the opt-in annotation
+#     - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+#       action: keep
+#       regex: "true"
+#
+#     # Use the annotated path (default /metrics)
+#     - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+#       action: replace
+#       target_label: __metrics_path__
+#       regex: (.+)
+#
+#     # Use the annotated port (default 9091)
+#     - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+#       action: replace
+#       regex: ([^:]+)(?::\d+)?;(\d+)
+#       replacement: "$1:$2"
+#       target_label: __address__
+#
+#     # Propagate useful K8s metadata as labels
+#     - source_labels: [__meta_kubernetes_namespace]
+#       target_label: kubernetes_namespace
+#     - source_labels: [__meta_kubernetes_pod_name]
+#       target_label: kubernetes_pod_name
+#     - source_labels: [__meta_kubernetes_pod_label_app]
+#       target_label: service
+#     - source_labels: [__meta_kubernetes_pod_label_version]
+#       target_label: version
+#
+# ---------------------------------------------------------------------------
+# ServiceMonitor approach (kube-prometheus-stack / Prometheus Operator):
+#
+# Deploy kube-prometheus-stack helm chart which installs the Prometheus
+# Operator, CRDs, and a pre-configured Prometheus instance.  Then create a
+# ServiceMonitor per service:
+#
+#   apiVersion: monitoring.coreos.com/v1
+#   kind: ServiceMonitor
+#   metadata:
+#     name: user-service
+#     namespace: platform
+#     labels:
+#       release: kube-prometheus-stack   # must match operator selector
+#   spec:
+#     selector:
+#       matchLabels:
+#         app: user
+#     endpoints:
+#       - port: admin        # named port in the Service (9091)
+#         path: /metrics
+#         interval: 15s
+#
+# This is the preferred approach for production K8s deployments because it
+# avoids touching the central prometheus.yml and lets teams own their own
+# ServiceMonitor manifests.
+# =============================================================================

@@ -1,0 +1,11 @@
+# =============================================================================
+# trivy-ignore.txt — CVE allowlist for Trivy scans
+#
+# Add one CVE ID per line to suppress a specific finding from failing the scan.
+# Include a comment explaining WHY it is suppressed and when to revisit.
+#
+# Format:  CVE-YYYY-NNNNN  (one per line, blank lines and # comments allowed)
+#
+# Example:
+#   CVE-2023-12345  # not exploitable; only affects Windows; review 2024-06-01
+# =============================================================================

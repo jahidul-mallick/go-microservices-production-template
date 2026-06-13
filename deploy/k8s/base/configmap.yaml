@@ -1,0 +1,116 @@
+# configmap.yaml — Non-sensitive environment variables for each service.
+#
+# Each service gets its own ConfigMap so values are independently configurable
+# and rollouts of one service don't inadvertently change another's config.
+# Overlays patch specific keys using strategic merge or JSON patches.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: user-service-env
+  namespace: platform
+  labels:
+    app: user
+    app.kubernetes.io/name: user-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+data:
+  SERVICE_NAME: "user-service"
+  ENVIRONMENT: "production"
+  HTTP_PORT: "8080"
+  GRPC_PORT: "9090"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  AUTO_MIGRATE: "false"
+  REDIS_ADDR: "redis-master.platform.svc.cluster.local:6379"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  KAFKA_CONSUMER_GROUP: "user-service"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+  JWT_ISSUER: "https://auth.platform.example"
+  JWT_AUDIENCE: "platform"
+  AUTH_ENABLED: "true"
+  RATE_LIMIT_RPS: "200"
+  RATE_LIMIT_BURST: "400"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-env
+  namespace: platform
+  labels:
+    app: gateway
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+data:
+  SERVICE_NAME: "api-gateway"
+  ENVIRONMENT: "production"
+  HTTP_PORT: "8000"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  USER_SERVICE_URL: "http://user-service.platform.svc.cluster.local:8080"
+  AUTH_ENABLED: "true"
+  JWT_ISSUER: "https://auth.platform.example"
+  JWT_AUDIENCE: "platform"
+  RATE_LIMIT_RPS: "500"
+  RATE_LIMIT_BURST: "1000"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-service-env
+  namespace: platform
+  labels:
+    app: notification
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+data:
+  SERVICE_NAME: "notification-service"
+  ENVIRONMENT: "production"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  KAFKA_CONSUMER_GROUP: "notification-service"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-service-env
+  namespace: platform
+  labels:
+    app: audit
+    app.kubernetes.io/name: audit-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+data:
+  SERVICE_NAME: "audit-service"
+  ENVIRONMENT: "production"
+  ADMIN_PORT: "9091"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  KAFKA_BROKERS: "kafka-headless.platform.svc.cluster.local:9092"
+  KAFKA_TOPIC_USER_EVENTS: "user.events.v1"
+  KAFKA_CONSUMER_GROUP: "audit-service"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.observability.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER_RATIO: "0.05"
+  OTEL_SERVICE_NAMESPACE: "platform"

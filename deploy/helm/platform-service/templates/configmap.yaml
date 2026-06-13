@@ -1,0 +1,20 @@
+{{/*
+configmap.yaml — Non-sensitive environment variables (12-Factor: config in
+environment).  Mounted into the Pod via envFrom so all keys become env vars
+without listing each one in the Deployment template.
+
+Sensitive values (POSTGRES_DSN, JWT_SIGNING_KEY, etc.) live in secret.yaml
+and are injected by the secrets-management pipeline (External Secrets Operator
+or helm-secrets).  Never put secrets here.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "platform-service.configMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+data:
+  {{- range $key, $val := .Values.env }}
+  {{ $key }}: {{ $val | quote }}
+  {{- end }}

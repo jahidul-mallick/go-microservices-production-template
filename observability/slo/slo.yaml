@@ -1,0 +1,197 @@
+# =============================================================================
+# SLO definitions — platform services
+#
+# Spec: Sloth-compatible (https://sloth.dev/)
+# Apply with: sloth generate -i observability/slo/slo.yaml | kubectl apply -f -
+# For docker-compose, the expressions are consumed directly by Prometheus
+# recording & alerting rules in observability/prometheus/rules/.
+#
+# Sloth version: v0.11+
+# =============================================================================
+
+version: "prometheus/v1"
+
+service: platform
+
+labels:
+  owner:    sre-team
+  repo:     go-microservices-production-template
+  env:      development    # override per environment
+
+# =============================================================================
+# SLOs
+# =============================================================================
+slos:
+
+  # ---------------------------------------------------------------------------
+  # 1. HTTP Availability — 99.9% over 30 days
+  # ---------------------------------------------------------------------------
+  - name: http-availability
+    objective: 99.9
+    description: >
+      99.9% of HTTP requests to platform services must succeed (non-5xx) over
+      a rolling 30-day window. This is the primary availability SLO and drives
+      all burn-rate alerting.
+
+    labels:
+      category:   availability
+      tier:       slo-1
+
+    # SLI definition: ratio of good events to total events
+    sli:
+      events:
+        error_query: |
+          sum(rate(http_server_requests_total{
+            job=~"user|gateway|notification|audit",
+            status=~"5.."
+          }[{{.window}}]))
+        total_query: |
+          sum(rate(http_server_requests_total{
+            job=~"user|gateway|notification|audit"
+          }[{{.window}}]))
+
+    # Alerting: Sloth generates multi-window burn-rate alerts automatically.
+    # We override the page and ticket levels here for documentation clarity.
+    # The generated alert names will be: SLOErrorBudgetBurn (Sloth convention)
+    alerting:
+      name: PlatformHTTPAvailabilityBurn
+      labels:
+        slo:       http_availability_999
+      annotations:
+        summary:    "HTTP availability SLO error budget burning"
+        runbook_url: "https://example.com/docs/runbooks/SLOErrorBudgetBurn.md"
+      page_alert:
+        labels:
+          severity: critical
+      ticket_alert:
+        labels:
+          severity: warning
+
+  # ---------------------------------------------------------------------------
+  # 2. HTTP Latency p95 — 95% of reads < 200 ms
+  # ---------------------------------------------------------------------------
+  - name: http-latency-p95
+    objective: 95.0
+    description: >
+      95% of HTTP requests to platform services must complete within 200 ms.
+      Measured against the histogram; good = request completed in < 200 ms.
+
+    labels:
+      category: latency
+      tier:     slo-2
+
+    sli:
+      events:
+        # Good events: requests that completed in <= 200 ms
+        # We count from the histogram bucket at or below 0.2s.
+        error_query: |
+          sum(rate(http_server_requests_total{
+            job=~"user|gateway|notification|audit"
+          }[{{.window}}]))
+          -
+          sum(rate(http_server_request_duration_seconds_bucket{
+            job=~"user|gateway|notification|audit",
+            le="0.2"
+          }[{{.window}}]))
+        total_query: |
+          sum(rate(http_server_requests_total{
+            job=~"user|gateway|notification|audit"
+          }[{{.window}}]))
+
+    alerting:
+      name: PlatformHTTPLatencyP95Burn
+      labels:
+        slo: http_latency_p95_200ms
+      annotations:
+        summary:    "HTTP p95 latency SLO error budget burning"
+        runbook_url: "https://example.com/docs/runbooks/HighLatency.md"
+      page_alert:
+        labels:
+          severity: warning     # latency SLOs are warning-only unless critical
+      ticket_alert:
+        labels:
+          severity: info
+
+  # ---------------------------------------------------------------------------
+  # 3. HTTP Latency p99 — 99% of reads < 500 ms
+  # ---------------------------------------------------------------------------
+  - name: http-latency-p99
+    objective: 99.0
+    description: >
+      99% of HTTP requests must complete within 500 ms. This is a softer
+      objective than p95/200ms and is used to detect tail-latency issues.
+
+    labels:
+      category: latency
+      tier:     slo-2
+
+    sli:
+      events:
+        error_query: |
+          sum(rate(http_server_requests_total{
+            job=~"user|gateway|notification|audit"
+          }[{{.window}}]))
+          -
+          sum(rate(http_server_request_duration_seconds_bucket{
+            job=~"user|gateway|notification|audit",
+            le="0.5"
+          }[{{.window}}]))
+        total_query: |
+          sum(rate(http_server_requests_total{
+            job=~"user|gateway|notification|audit"
+          }[{{.window}}]))
+
+    alerting:
+      name: PlatformHTTPLatencyP99Burn
+      labels:
+        slo: http_latency_p99_500ms
+      annotations:
+        summary:    "HTTP p99 latency SLO error budget burning"
+        runbook_url: "https://example.com/docs/runbooks/HighLatency.md"
+      page_alert:
+        labels:
+          severity: warning
+      ticket_alert:
+        labels:
+          severity: info
+
+# =============================================================================
+# Error budget policy
+# =============================================================================
+# This section is informational (not consumed by Sloth tooling).
+# It defines the team agreement on how to respond to budget consumption.
+#
+error_budget_policy:
+  slo: http-availability
+
+  windows:
+    - name:        "30-day rolling"
+      objective:   99.9
+      budget:      0.1%     # of all requests
+      time_equiv:  43.8m    # of 30-day downtime equivalent
+
+  thresholds:
+    - remaining:   "> 50%"
+      action:      "Normal deployment velocity."
+
+    - remaining:   "25% – 50%"
+      action: >
+        Review recent deploys. Require automated integration tests and
+        load test sign-off before the next production deploy.
+
+    - remaining:   "10% – 25%"
+      action: >
+        Feature freeze. Only reliability-improving changes may be
+        deployed. SRE must review all PRs.
+
+    - remaining:   "< 10%"
+      action: >
+        Incident declared. All deployments halted. On-call SRE must
+        approve any emergency change. Post-incident review required
+        within 48 hours.
+
+    - remaining:   "0% (violated)"
+      action: >
+        Post-mortem mandatory before any production changes. Escalate
+        to engineering leadership. Update SLO objectives if the target
+        is structurally unachievable.

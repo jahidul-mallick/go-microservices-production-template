@@ -1,0 +1,56 @@
+{{/*
+service.yaml — Kubernetes Service exposing the pod ports.
+
+Port naming conventions (critical for Istio):
+  - "http"  : public REST (8080 for user, 8000 for gateway)
+  - "grpc"  : gRPC (9090, user-service only)
+  - "admin" : admin/metrics/health (9091, always present)
+
+Istio uses the port NAME to determine the protocol for traffic management.
+Names must be prefixed with the protocol (http, grpc, tcp) for Istio to apply
+L7 policies.  The admin port is named "http-admin" so Istio treats it as HTTP.
+
+Consumer services (notification, audit) have no public ports — they only expose
+the admin port so Prometheus can scrape /metrics.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "platform-service.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+  annotations:
+    # Prometheus Operator uses ServiceMonitor (preferred), but these annotations
+    # act as a fallback for plain Prometheus scrape configs.
+    prometheus.io/scrape: "true"
+    prometheus.io/port: {{ .Values.ports.admin | quote }}
+    prometheus.io/path: "/metrics"
+    {{- with .Values.serviceResource.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  type: {{ .Values.serviceResource.type }}
+  selector:
+    {{- include "platform-service.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- if .Values.ports.httpEnabled }}
+    # Public REST endpoint — named "http" so Istio applies HTTP routing rules.
+    - name: http
+      protocol: TCP
+      port: {{ .Values.ports.http }}
+      targetPort: {{ .Values.ports.http }}
+    {{- end }}
+    {{- if .Values.ports.grpcEnabled }}
+    # gRPC endpoint — "grpc" prefix is recognised by Istio for H2 routing.
+    - name: grpc
+      protocol: TCP
+      port: {{ .Values.ports.grpc }}
+      targetPort: {{ .Values.ports.grpc }}
+    {{- end }}
+    # Admin port: health probes + /metrics + /version.  Internal only — not
+    # accessible from outside the cluster (NetworkPolicy enforces this).
+    - name: http-admin
+      protocol: TCP
+      port: {{ .Values.ports.admin }}
+      targetPort: {{ .Values.ports.admin }}

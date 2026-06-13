@@ -1,0 +1,28 @@
+{{/*
+pdb.yaml — PodDisruptionBudget.
+
+Ensures that voluntary disruptions (node drain, cluster upgrades, scale-down
+operations) do not take ALL pods offline simultaneously.  With minAvailable: 1
+at least one replica is always serving traffic during a rolling node drain.
+
+For large deployments, consider minAvailable: "50%" so the constraint scales
+proportionally with replicaCount without hardcoding a number.
+
+NOTE: PDBs only affect VOLUNTARY disruptions.  Involuntary disruptions (node
+hardware failure, OOMKill) are not constrained by PDBs.
+*/}}
+{{- if .Values.pdb.enabled -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "platform-service.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+spec:
+  # selector must match the Deployment's pod selector exactly.
+  selector:
+    matchLabels:
+      {{- include "platform-service.selectorLabels" . | nindent 6 }}
+  minAvailable: {{ .Values.pdb.minAvailable }}
+{{- end }}

@@ -1,0 +1,48 @@
+# ingress.yaml — NGINX Ingress for api-gateway (the only public service).
+#
+# This Ingress is for teams not using the Istio Gateway + VirtualService
+# approach (deploy/istio/).  In a full Istio mesh, comment this out and rely
+# on the Istio Gateway resource instead.
+#
+# TLS: the Secret `platform-gateway-tls` must exist before applying.
+# Create with cert-manager ClusterIssuer or by importing a certificate:
+#   kubectl create secret tls platform-gateway-tls \
+#     --cert=path/to/tls.crt --key=path/to/tls.key -n platform
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-gateway
+  namespace: platform
+  labels:
+    app: gateway
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+  annotations:
+    # Force HTTPS — redirect all HTTP requests to HTTPS.
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # Prevent 413 for large request bodies.
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+    # Align with the service's HTTP write timeout.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    # Rate limiting: complement the in-process rate limiter.
+    nginx.ingress.kubernetes.io/limit-rps: "500"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.platform.example
+      secretName: platform-gateway-tls
+  rules:
+    - host: api.platform.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  name: http   # references the named port in services.yaml

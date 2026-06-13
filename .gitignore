@@ -1,0 +1,57 @@
+# Binaries & build output
+/bin/
+/dist/
+/build/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Go
+/vendor/
+go.work
+go.work.sum
+coverage.out
+coverage.html
+profile.out
+cpu.prof
+mem.prof
+
+# Generated protobuf (regenerate with `make proto`); keep checked-in copies if you prefer
+# api/gen/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+!**/testdata/**/*.pem
+secrets.*.yaml
+kubeconfig
+*.tfvars
+!example.tfvars
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+.terraform.lock.hcl
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Tooling caches
+.task/
+.cache/
+node_modules/

@@ -1,0 +1,59 @@
+{{/*
+servicemonitor.yaml — Prometheus Operator ServiceMonitor.
+
+Why ServiceMonitor over pod annotations?
+  - ServiceMonitor is scoped to a specific Service port (http-admin), so
+    Prometheus only scrapes the admin endpoint, not accidentally the public port.
+  - It supports TLS configuration, relabeling, and authentication natively.
+  - Labels must match the Prometheus CR's serviceMonitorSelector — the default
+    `release: kube-prometheus-stack` matches the standard kube-prometheus-stack
+    installation.  Adjust in values-<env>.yaml if your Prometheus uses a
+    different selector label.
+
+The scrape path is /metrics (standard Prometheus format).
+The admin port is named "http-admin" in the Service resource — we reference by
+name here so port number changes in values.yaml don't break this resource.
+*/}}
+{{- if .Values.serviceMonitor.enabled -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "platform-service.fullname" . }}
+  # ServiceMonitor is typically created in the monitoring namespace where the
+  # Prometheus Operator watches, or in the app namespace — both work as long as
+  # the Prometheus CR's namespaceSelector includes this namespace.
+  namespace: {{ .Values.serviceMonitor.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  # namespaceSelector: watch the namespace where the Service lives.
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- include "platform-service.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http-admin          # must match the port name in service.yaml
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+      # Relabeling: add a "service" label to every time series so dashboards
+      # can filter by service name without parsing the job label.
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_service_label_app]
+          targetLabel: service
+        - sourceLabels: [__meta_kubernetes_namespace]
+          targetLabel: namespace
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod
+      # Metric relabeling: drop high-cardinality internal Go runtime metrics
+      # that are rarely useful in production dashboards.
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: go_gc_heap_.*|go_sched_.*|go_cgo_.*
+          action: drop
+{{- end }}

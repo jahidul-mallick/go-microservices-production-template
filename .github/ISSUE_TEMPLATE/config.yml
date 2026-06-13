@@ -1,0 +1,20 @@
+# =============================================================================
+# ISSUE_TEMPLATE/config.yml — Issue template chooser configuration
+#
+# Controls the "New Issue" picker UI on GitHub.
+# =============================================================================
+
+blank_issues_enabled: false   # force contributors to pick a template
+
+contact_links:
+  - name: Security Vulnerability
+    url: https://github.com/jahidul-mallick/go-microservices-production-template/security/advisories/new
+    about: >
+      Please report security vulnerabilities through GitHub's private advisory
+      system, NOT as a public issue. See SECURITY.md for full details.
+
+  - name: General Discussion / Question
+    url: https://github.com/jahidul-mallick/go-microservices-production-template/discussions
+    about: >
+      For questions, ideas, or general discussion that don't fit a bug report
+      or feature request, please start a GitHub Discussion instead.

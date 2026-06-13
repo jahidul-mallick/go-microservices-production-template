@@ -1,0 +1,84 @@
+# =============================================================================
+# dependabot.yml — Automated dependency updates
+#
+# Ecosystems managed:
+#   - gomod        : Go module dependencies (go.mod / go.sum)
+#   - github-actions: GitHub Actions workflow dependencies
+#   - docker       : Base images in deploy/docker/Dockerfile
+#
+# Strategy:
+#   - Minor and patch updates are grouped into a single weekly PR to reduce
+#     noise. Major updates arrive as individual PRs so they get explicit review.
+#   - PRs are opened on Mondays to align with sprint planning.
+#   - Labels help the labeler workflow and triage.
+# =============================================================================
+
+version: 2
+
+updates:
+  # ── Go modules ─────────────────────────────────────────────────────────────
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    labels:
+      - type/dependency
+      - area/go
+    commit-message:
+      prefix: "chore(deps)"
+      include: scope
+    # Group minor + patch updates to reduce PR volume.
+    groups:
+      go-minor-patch:
+        update-types:
+          - minor
+          - patch
+    # Automatically merge patch updates if all CI checks pass.
+    # (Requires auto-merge to be enabled on the repo + branch protection.)
+    # auto-merge: patch   # uncomment to enable
+
+  # ── GitHub Actions ─────────────────────────────────────────────────────────
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    labels:
+      - type/dependency
+      - area/ci
+    commit-message:
+      prefix: "chore(deps)"
+      include: scope
+    groups:
+      actions-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # ── Docker base images ─────────────────────────────────────────────────────
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: UTC
+    open-pull-requests-limit: 5
+    labels:
+      - type/dependency
+      - type/docker
+    commit-message:
+      prefix: "chore(deps)"
+      include: scope
+    groups:
+      docker-minor-patch:
+        update-types:
+          - minor
+          - patch

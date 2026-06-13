@@ -1,0 +1,122 @@
+# =============================================================================
+# Loki — single-binary mode, filesystem storage
+# Image: grafana/loki:3.3.2
+#
+# Suitable for the local docker-compose stack. For production use the
+# "distributed" or "simple-scalable" deployment mode with object storage
+# (S3/GCS) and a replicated index (tsdb-shipper with a real backing store).
+# =============================================================================
+
+auth_enabled: false   # single-tenant; no per-tenant header required
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9095
+  log_level: warn    # reduce noise; set to info/debug for troubleshooting
+
+# ---------------------------------------------------------------------------
+# Common configuration (single-binary shortcuts)
+# ---------------------------------------------------------------------------
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /var/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/loki/chunks
+      rules_directory:  /var/loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory   # fine for a single process; use etcd/consul for HA
+
+# ---------------------------------------------------------------------------
+# Query range settings
+# ---------------------------------------------------------------------------
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+# ---------------------------------------------------------------------------
+# Schema (v13 with TSDB index — current recommended for Loki 3.x)
+# ---------------------------------------------------------------------------
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store:    tsdb
+      object_store: filesystem
+      schema:   v13
+      index:
+        prefix: index_
+        period: 24h
+
+# ---------------------------------------------------------------------------
+# Storage config (explicit, mirrors common.storage above)
+# ---------------------------------------------------------------------------
+storage_config:
+  tsdb_shipper:
+    active_index_directory: /var/loki/index
+    cache_location:         /var/loki/index_cache
+    cache_ttl:              24h
+  filesystem:
+    directory: /var/loki/chunks
+
+# ---------------------------------------------------------------------------
+# Compactor
+# ---------------------------------------------------------------------------
+compactor:
+  working_directory: /var/loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+  delete_request_store: filesystem
+
+# ---------------------------------------------------------------------------
+# Limits (per-tenant, but auth_enabled=false means these are the global limits)
+# ---------------------------------------------------------------------------
+limits_config:
+  # Retention: 30 days for development; raise for production
+  retention_period: 720h
+
+  # Ingestion rate limits
+  ingestion_rate_mb:        16
+  ingestion_burst_size_mb:  32
+
+  # Query limits
+  max_query_length:         0    # 0 = unlimited
+  max_query_parallelism:    32
+  max_entries_limit_per_query: 50000
+
+  # Cardinality guard — keep label cardinality low
+  max_label_names_per_series: 15
+  max_label_value_length:     4096
+
+  # Split large queries
+  split_queries_by_interval: 24h
+
+# ---------------------------------------------------------------------------
+# Ruler (alert rules on logs — optional, wired to same ring)
+# ---------------------------------------------------------------------------
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /var/loki/rules
+  rule_path:       /var/loki/rules-temp
+  alertmanager_url: ""   # set to http://alertmanager:9093 if using alertmanager
+  ring:
+    kvstore:
+      store: inmemory
+  enable_api: true
+
+# ---------------------------------------------------------------------------
+# Analytics (phone-home disabled in air-gapped / private envs)
+# ---------------------------------------------------------------------------
+analytics:
+  reporting_enabled: false

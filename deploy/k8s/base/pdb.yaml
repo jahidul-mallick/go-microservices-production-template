@@ -1,0 +1,73 @@
+# pdb.yaml — PodDisruptionBudgets for all four services.
+#
+# Ensures voluntary disruptions (node drain, cluster upgrades) do not take
+# all replicas offline simultaneously.  minAvailable: 1 is the minimum safe
+# value for HA; overlays bump to 2 for production.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: user-service
+  namespace: platform
+  labels:
+    app: user
+    app.kubernetes.io/name: user-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: user
+      app.kubernetes.io/name: user-service
+  minAvailable: 1
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-gateway
+  namespace: platform
+  labels:
+    app: gateway
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: gateway
+      app.kubernetes.io/name: api-gateway
+  minAvailable: 1
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: notification-service
+  namespace: platform
+  labels:
+    app: notification
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: notification
+      app.kubernetes.io/name: notification-service
+  minAvailable: 1
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: audit-service
+  namespace: platform
+  labels:
+    app: audit
+    app.kubernetes.io/name: audit-service
+    app.kubernetes.io/part-of: platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    matchLabels:
+      app: audit
+      app.kubernetes.io/name: audit-service
+  minAvailable: 1
