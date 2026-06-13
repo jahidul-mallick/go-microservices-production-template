@@ -163,7 +163,7 @@ jobs:
       # Scan the freshly pushed image. Fails if HIGH or CRITICAL CVEs are found.
       # To allowlist a specific CVE: add it to .github/trivy-ignore.txt
       - name: Trivy image scan (${{ matrix.service }})
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}
           format: sarif
